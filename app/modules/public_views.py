@@ -189,6 +189,47 @@ BASE_CSS = """
     .age-gate__actions { display:flex; justify-content:center; gap:12px; flex-wrap:wrap; margin-top:24px; }
     .age-gate__card button { border:0; border-radius:999px; padding:14px 22px; background:var(--golden-malt); color:var(--ink); font:inherit; font-weight:900; cursor:pointer; }
     .age-gate__card .age-gate__deny { background:transparent; color:var(--foam); border:1px solid rgba(199,177,102,.42); }
+    .cookie-notice {
+      position:fixed;
+      z-index:40;
+      inset-inline:12px;
+      bottom:calc(12px + env(safe-area-inset-bottom, 0px));
+      max-width:680px;
+      max-height:60dvh;
+      margin-inline:auto;
+      padding:14px 18px;
+      overflow:auto;
+      align-items:center;
+      gap:16px;
+      background:var(--deep-hop);
+      color:var(--foam);
+      border:1px solid rgba(199,177,102,.42);
+      border-radius:20px;
+      box-shadow:0 14px 34px rgba(0,0,0,.24);
+      font-size:var(--stamm-body-font-size,16px);
+      line-height:1.4;
+      transition:opacity .2s ease, visibility .2s;
+    }
+    .cookie-notice:not([hidden]) { display:flex; }
+    body.age-gate-pending .cookie-notice, body.mobile-nav-open .cookie-notice { display:none; }
+    .cookie-notice.is-dismissed { opacity:0; visibility:hidden; pointer-events:none; }
+    .cookie-notice p { margin:0; overflow-wrap:anywhere; }
+    .cookie-notice button {
+      flex:none;
+      min-height:44px;
+      padding:10px 20px;
+      border:0;
+      border-radius:999px;
+      background:var(--golden-malt);
+      color:var(--ink);
+      font:inherit;
+      font-weight:900;
+      cursor:pointer;
+    }
+    .cookie-notice button:focus-visible { outline:2px solid var(--foam); outline-offset:3px; }
+    @media (prefers-reduced-motion:reduce) {
+      .cookie-notice { transition:none; }
+    }
     @media (max-width:920px) {
       :root { --mobile-menu-offset:112px; --stamm-nav-font-size:12px; --stamm-body-font-size:15px; --stamm-lead-font-size:16px; --stamm-page-title-font-size:34px; --stamm-section-title-font-size:24px; }
       .top-nav { position:fixed; align-items:center; flex-direction:row; flex-wrap:wrap; gap:8px 12px; padding:10px 16px; backdrop-filter:blur(6px); }
@@ -213,6 +254,7 @@ BASE_CSS = """
       .age-gate__card h2 { font-size:clamp(30px,12vw,42px); }
       .age-gate__card p { font-size:15px; }
       .age-gate__card button { padding:11px 16px; font-size:14px; }
+      .cookie-notice { flex-direction:column; align-items:flex-start; gap:10px; padding:12px 14px; }
     }
 """
 
@@ -320,6 +362,49 @@ def public_nav(active: str, content: dict[str, Any] | None = None) -> str:
         if (event.key === "Escape") setOpen(false);
       }});
     }})();
+  </script>
+{cookie_notice_markup()}"""
+
+
+def cookie_notice_markup() -> str:
+    return """
+  <section class="cookie-notice" id="cookieNotice" aria-label="Использование cookie" hidden>
+    <p>Мы используем файлы cookie для корректной работы сайта и сбора статистики. Продолжая использовать сайт, вы соглашаетесь с использованием cookie.</p>
+    <button type="button">Принять</button>
+  </section>
+  <script>
+    (function () {
+      const COOKIE_NOTICE_VERSION = "1";
+      const storageKey = "stamm_cookie_notice_version";
+      const notice = document.getElementById("cookieNotice");
+      const accept = notice.querySelector("button");
+
+      function isAccepted() {
+        try {
+          return window.localStorage.getItem(storageKey) === COOKIE_NOTICE_VERSION;
+        } catch (error) {
+          return false;
+        }
+      }
+
+      if (isAccepted()) return;
+
+      accept.addEventListener("click", function () {
+        try {
+          window.localStorage.setItem(storageKey, COOKIE_NOTICE_VERSION);
+        } catch (error) {
+          // Keep the notice dismissible when browser storage is unavailable.
+        }
+        notice.inert = true;
+        notice.classList.add("is-dismissed");
+      });
+
+      window.addEventListener("pageshow", function (event) {
+        if (event.persisted && isAccepted()) notice.hidden = true;
+      });
+
+      notice.hidden = false;
+    })();
   </script>"""
 
 
