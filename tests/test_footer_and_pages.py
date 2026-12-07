@@ -49,9 +49,9 @@ class FooterAndPagesTest(unittest.TestCase):
         self.assertEqual(status, 303)
 
     def test_footer_visibility_fields_and_sorting(self):
-        self.assertNotIn("site-footer", self.request("/")[1])
+        self.assertNotIn('<footer class="site-footer">', self.request("/")[1])
         self.assertEqual(self.request("/admin/footer", {"enabled": "1"})[0], 303)
-        self.assertNotIn("site-footer", self.request("/")[1])
+        self.assertNotIn('<footer class="site-footer">', self.request("/")[1])
         settings = {"legal_name": "Тест <ООО>", "copyright": "© {year}", "show_age": "1"}
         self.post("/admin/footer", enabled="1", **settings)
         self.post("/admin/footer/link", label="Третья", url="/gallery", sort_order="30", is_visible="1")
@@ -69,9 +69,9 @@ class FooterAndPagesTest(unittest.TestCase):
                 self.assertRegex(footer, r"© \d{4}")
                 self.assertLess(footer.index("Первая"), footer.index("Третья"))
                 self.assertNotIn("Скрытая", footer)
-        self.assertNotIn("site-footer", self.request("/admin/footer", admin=True)[1])
+        self.assertNotIn('<footer class="site-footer">', self.request("/admin/footer", admin=True)[1])
         self.post("/admin/footer", **settings)
-        self.assertNotIn("site-footer", self.request("/")[1])
+        self.assertNotIn('<footer class="site-footer">', self.request("/")[1])
         self.post("/admin/footer", enabled="1", **settings)
         self.assertIn("Тест &lt;ООО&gt;", self.request("/")[1])
 
@@ -112,10 +112,14 @@ class FooterAndPagesTest(unittest.TestCase):
         self.post("/admin/pages", id=cookie["id"], title=cookie["title"], is_published="1", allow_indexing="1")
         self.assertEqual(get_public_site_content(self.app.conn)["cookie_policy_href"], "/cookies")
         self.assertEqual(self.request("/cookies")[0], 200)
-        self.assertEqual(self.request("/")[1].count('href="/cookies"'), 1)
+        html = self.request("/")[1]
+        notice = html.split('id="cookieNotice"', 1)[1].split("</section>", 1)[0]
+        self.assertIn('href="/cookies"', notice)
+        self.assertEqual(html.count('href="/cookies"'), 2)
         self.post("/admin/pages", id=cookie["id"], title=cookie["title"])
         self.assertIsNone(get_public_site_content(self.app.conn)["cookie_policy_href"])
         self.assertEqual(self.request("/cookies")[0], 404)
+        self.assertNotIn('href="/cookies"', self.request("/")[1])
 
     def test_reserved_and_duplicate_page_routes(self):
         for path in ("/beer", "/admin", "/account/register", "/privacy-policy"):

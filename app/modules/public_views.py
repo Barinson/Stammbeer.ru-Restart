@@ -193,7 +193,7 @@ BASE_CSS = """
       position:fixed;
       z-index:40;
       inset-inline:12px;
-      bottom:calc(12px + env(safe-area-inset-bottom, 0px));
+      bottom:calc(12px + env(safe-area-inset-bottom, 0px) + var(--cookie-footer-offset, 0px));
       max-width:680px;
       max-height:60dvh;
       margin-inline:auto;
@@ -363,48 +363,62 @@ def public_nav(active: str, content: dict[str, Any] | None = None) -> str:
       }});
     }})();
   </script>
-{cookie_notice_markup()}"""
+{cookie_notice_markup(site_content["cookie_policy_href"])}"""
 
 
-def cookie_notice_markup() -> str:
-    return """
+def cookie_notice_markup(policy_href: str | None = None) -> str:
+    policy_link = f' <a href="{escape(policy_href)}">Использование файлов cookie</a>' if policy_href else ""
+    return f"""
   <section class="cookie-notice" id="cookieNotice" aria-label="Использование cookie" hidden>
-    <p>Мы используем файлы cookie для корректной работы сайта и сбора статистики. Продолжая использовать сайт, вы соглашаетесь с использованием cookie.</p>
+    <p>Мы используем файлы cookie для корректной работы сайта и сбора статистики. Продолжая использовать сайт, вы соглашаетесь с использованием cookie.{policy_link}</p>
     <button type="button">Принять</button>
   </section>
   <script>
-    (function () {
+    (function () {{
       const COOKIE_NOTICE_VERSION = "1";
       const storageKey = "stamm_cookie_notice_version";
       const notice = document.getElementById("cookieNotice");
       const accept = notice.querySelector("button");
 
-      function isAccepted() {
-        try {
+      function isAccepted() {{
+        try {{
           return window.localStorage.getItem(storageKey) === COOKIE_NOTICE_VERSION;
-        } catch (error) {
+        }} catch (error) {{
           return false;
-        }
-      }
+        }}
+      }}
 
       if (isAccepted()) return;
 
-      accept.addEventListener("click", function () {
-        try {
+      accept.addEventListener("click", function () {{
+        try {{
           window.localStorage.setItem(storageKey, COOKIE_NOTICE_VERSION);
-        } catch (error) {
+        }} catch (error) {{
           // Keep the notice dismissible when browser storage is unavailable.
-        }
+        }}
         notice.inert = true;
         notice.classList.add("is-dismissed");
-      });
+      }});
 
-      window.addEventListener("pageshow", function (event) {
+      window.addEventListener("pageshow", function (event) {{
         if (event.persisted && isAccepted()) notice.hidden = true;
-      });
+      }});
+
+      document.addEventListener("DOMContentLoaded", function () {{
+        const footer = document.querySelector(".site-footer");
+        if (!footer) return;
+        function avoidFooter() {{
+          const overlap = Math.max(0, window.innerHeight - footer.getBoundingClientRect().top);
+          notice.style.setProperty("--cookie-footer-offset", overlap + "px");
+        }}
+        window.addEventListener("scroll", avoidFooter, {{ passive: true }});
+        window.addEventListener("resize", avoidFooter);
+        new ResizeObserver(avoidFooter).observe(footer);
+        avoidFooter();
+      }});
 
       notice.hidden = false;
-    })();
+    }})();
   </script>"""
 
 
