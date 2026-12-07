@@ -1684,7 +1684,9 @@ class CoreFoundationTest(unittest.TestCase):
         self.assertNotIn('href="/">Главная</a>', html)
         self.assertIn("Untappd", html)
         self.assertIn("Личный кабинет", html)
-        self.assertIn("Jost:wght", html)
+        self.assertIn('href="/static/fonts/jost/jost.css"', html)
+        for host in ("fonts.googleapis.com", "fonts.gstatic.com", "google-analytics.com", "googletagmanager.com"):
+            self.assertNotIn(host, html)
         self.assertNotIn("<h1>БИЗНЕС</h1>", html)
         self.assertNotIn("Выберите SKU в каталоге через кнопки", html)
         self.assertNotIn("Объём уточняется", html)
