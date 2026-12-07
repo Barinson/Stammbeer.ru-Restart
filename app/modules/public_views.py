@@ -7,6 +7,7 @@ from app.timezone import format_moscow_datetime
 from urllib.parse import quote
 from typing import Any
 
+from app.modules.content.footer_view import FOOTER_CSS, public_footer
 from app.modules.content.service import ACTION_DEFAULTS, BUSINESS_DEFAULTS, CONTACT_DEFAULTS, GALLERY_DEFAULTS, HOME_DEFAULTS, LAYOUT_DEFAULTS, MENU_DEFAULTS, SITE_DEFAULTS, TYPOGRAPHY_DEFAULTS
 
 
@@ -95,7 +96,8 @@ def yandex_metrika_counter(content: dict[str, Any] | None = None) -> str:
 
 def public_head(content: dict[str, Any] | None = None) -> str:
     href, mime_type = favicon_root_href(content)
-    return f'{PUBLIC_HEAD}\n  <link rel="icon" type="{escape(mime_type)}" href="{escape(href)}">{yandex_metrika_counter(content)}'
+    footer_style = f"<style>{FOOTER_CSS}</style>" if ((content or {}).get("footer") or {}).get("enabled") else ""
+    return f'{PUBLIC_HEAD}{footer_style}\n  <link rel="icon" type="{escape(mime_type)}" href="{escape(href)}">{yandex_metrika_counter(content)}'
 
 
 def seo_head(content: dict[str, Any] | None, page_key: str, path: str, title: str | None = None, description: str | None = None, robots: str = "index,follow") -> str:
@@ -108,7 +110,7 @@ def seo_head(content: dict[str, Any] | None, page_key: str, path: str, title: st
     canonical = _absolute_url(base_url, path)
     og_image = _absolute_url(base_url, site.get("site_og_image_url") or site.get("site_favicon_url") or "")
     image_meta = f'\n  <meta property="og:image" content="{escape(og_image)}">' if og_image else ""
-    breadcrumbs = breadcrumb_json_ld(site_content, page_key, path)
+    breadcrumbs = breadcrumb_json_ld(site_content, page_key, path, title=title)
     return f"""{public_head(site_content)}
   <title>{escape(title_value)}</title>
   <meta name="description" content="{escape(description_value)}">
@@ -121,13 +123,13 @@ def seo_head(content: dict[str, Any] | None, page_key: str, path: str, title: st
   {breadcrumbs}"""
 
 
-def breadcrumb_json_ld(content: dict[str, Any] | None, page_key: str, path: str) -> str:
+def breadcrumb_json_ld(content: dict[str, Any] | None, page_key: str, path: str, title: str | None = None) -> str:
     site_content = public_content_or_defaults(content)
     site = site_content.get("site") or {}
     base_url = str(site.get("site_public_base_url") or _site_default("site_public_base_url", "https://stammbeer.ru")).rstrip("/")
     items = [{"name": BREADCRUMB_NAMES["home"], "item": _absolute_url(base_url, "/")}]
     if page_key != "home":
-        items.append({"name": BREADCRUMB_NAMES.get(page_key, page_key.title()), "item": _absolute_url(base_url, path)})
+        items.append({"name": BREADCRUMB_NAMES.get(page_key, title or page_key.title()), "item": _absolute_url(base_url, path)})
     payload = {
         "@context": "https://schema.org",
         "@type": "BreadcrumbList",
@@ -267,7 +269,10 @@ def public_content_or_defaults(content: dict[str, Any] | None = None) -> dict[st
         "site": {**SITE_DEFAULTS, **((content or {}).get("site") or {})},
         "gallery": {**GALLERY_DEFAULTS, **((content or {}).get("gallery") or {})},
         "viewer": (content or {}).get("viewer") or {},
-        "menu": (content or {}).get("menu") or MENU_DEFAULTS,
+        "menu": (content or {}).get("menu", MENU_DEFAULTS),
+        "footer": (content or {}).get("footer") or {},
+        "footer_links": (content or {}).get("footer_links") or [],
+        "cookie_policy_href": (content or {}).get("cookie_policy_href"),
         "actions": (content or {}).get("actions") or ACTION_DEFAULTS,
     }
 
@@ -460,6 +465,42 @@ def age_gate_markup(content: dict[str, Any] | None = None) -> str:
   </script>"""
 
 
+def public_page_end(content: dict[str, Any], show_age_gate: bool = True) -> str:
+    gate = age_gate_markup(content) if show_age_gate else ""
+    return f"{public_footer(content)}{gate}\n</body>\n</html>"
+
+
+def cms_public_page(entry: dict[str, Any], content: dict[str, Any]) -> str:
+    path, title = entry["path"], entry["title"]
+    robots = "index,follow" if entry["allow_indexing"] else "noindex,follow"
+    return f"""<!doctype html>
+<html lang="ru">
+<head>
+  {seo_head(content, path, path, title=title, robots=robots)}
+  <style>
+    {BASE_CSS}
+    {typography_style(content)}
+    .cms-page {{ padding:0 16px 48px; overflow-wrap:anywhere; }}
+    .cms-page article {{ max-width:760px; margin-inline:auto; }}
+    .cms-page h1 {{ color:var(--golden-malt); font-size:var(--stamm-page-title-font-size,42px); line-height:1.15; hyphens:auto; }}
+    .cms-page__text {{ white-space:pre-wrap; }}
+    @media (max-width:920px) {{
+      body > main.cms-page {{ padding-top:var(--menu-mobile-offset,104px) !important; }}
+      .cms-page h1 {{ font-size:min(var(--stamm-page-title-font-size,42px), clamp(20px,6.2vw,34px)); }}
+    }}
+  </style>
+</head>
+<body>
+  {public_nav(path, content)}
+  <main class="cms-page">
+    <article>
+      <h1>{escape(title)}</h1>
+      <div class="cms-page__text">{escape(entry["body"])}</div>
+    </article>
+  </main>
+  {public_page_end(content, show_age_gate=False)}"""
+
+
 def maintenance_page(content: dict[str, Any] | None = None) -> str:
     site_content = public_content_or_defaults(content)
     site = site_content.get("site") or {}
@@ -493,8 +534,7 @@ def maintenance_page(content: dict[str, Any] | None = None) -> str:
       <p class="maintenance-message">{text_html}</p>
     </div>
   </main>
-</body>
-</html>"""
+{public_page_end(site_content, show_age_gate=False)}"""
 
 def css_px(value: object, fallback: int) -> str:
     try:
@@ -696,9 +736,7 @@ def home_page(content: dict[str, Any] | None = None) -> str:
       </section>
     </section>
   </main>
-{age_gate_markup(site_content)}
-</body>
-</html>"""
+{public_page_end(site_content)}"""
 
 ACCOUNT_CSS = """
     .account-shell { min-height:calc(100vh - 88px); padding:96px min(5vw,56px) 56px; background:radial-gradient(circle at 20% 20%, rgba(199,177,102,.14), transparent 30%), linear-gradient(135deg, var(--noble-hop), var(--deep-hop)); }
@@ -791,9 +829,7 @@ def account_register_page(content: dict[str, Any] | None = None, error: str | No
       </form>
     </section>
   </main>
-{age_gate_markup(site_content)}
-</body>
-</html>"""
+{public_page_end(site_content)}"""
 
 
 def account_login_page(content: dict[str, Any] | None = None, error: str | None = None, values: dict[str, str] | None = None) -> str:
@@ -833,9 +869,7 @@ def account_login_page(content: dict[str, Any] | None = None, error: str | None 
       </form>
     </section>
   </main>
-{age_gate_markup(site_content)}
-</body>
-</html>"""
+{public_page_end(site_content)}"""
 
 
 def account_message_page(title: str, message: str, content: dict[str, Any] | None = None, is_error: bool = False) -> str:
@@ -864,9 +898,7 @@ def account_message_page(title: str, message: str, content: dict[str, Any] | Non
       </div>
     </section>
   </main>
-{age_gate_markup(site_content)}
-</body>
-</html>"""
+{public_page_end(site_content)}"""
 
 
 def password_reset_request_page(content: dict[str, Any] | None = None, message: str | None = None, error: str | None = None, values: dict[str, str] | None = None) -> str:
@@ -906,9 +938,7 @@ def password_reset_request_page(content: dict[str, Any] | None = None, message: 
       </form>
     </section>
   </main>
-{age_gate_markup(site_content)}
-</body>
-</html>"""
+{public_page_end(site_content)}"""
 
 
 def password_reset_confirm_page(token: str, content: dict[str, Any] | None = None, error: str | None = None) -> str:
@@ -947,9 +977,7 @@ def password_reset_confirm_page(token: str, content: dict[str, Any] | None = Non
       </form>
     </section>
   </main>
-{age_gate_markup(site_content)}
-</body>
-</html>"""
+{public_page_end(site_content)}"""
 
 
 def _discount_debug_html(customer: Any) -> str:
@@ -1137,9 +1165,7 @@ def account_dashboard_page(
       </section>
     </section>
   </main>
-{age_gate_markup(site_content)}
-</body>
-</html>"""
+{public_page_end(site_content)}"""
 
 
 
@@ -1227,9 +1253,7 @@ def contacts_page(content: dict[str, Any] | None = None) -> str:
       </div>
     </section>
   </main>
-{age_gate_markup(site_content)}
-</body>
-</html>"""
+{public_page_end(site_content)}"""
 
 def beer_page(content: dict[str, Any] | None = None) -> str:
     site_content = public_content_or_defaults(content)
@@ -1375,9 +1399,7 @@ def beer_page(content: dict[str, Any] | None = None) -> str:
       document.addEventListener('keydown', function (event) {{ if (event.key === 'Escape') close(); }});
     }})();
   </script>
-{age_gate_markup(site_content)}
-</body>
-</html>"""
+{public_page_end(site_content)}"""
 
 def gallery_page(content: dict[str, Any] | None = None) -> str:
     site_content = public_content_or_defaults(content)
@@ -1504,9 +1526,7 @@ def gallery_page(content: dict[str, Any] | None = None) -> str:
       document.addEventListener('keydown', (event) => {{ if (event.key === 'Escape') close(); }});
     }})();
   </script>
-{age_gate_markup(site_content)}
-</body>
-</html>"""
+{public_page_end(site_content)}"""
 
 def public_placeholder_page(title: str, active: str, content: dict[str, Any] | None = None) -> str:
     site_content = public_content_or_defaults(content)
@@ -1528,9 +1548,7 @@ def public_placeholder_page(title: str, active: str, content: dict[str, Any] | N
 <body>
 {public_nav(active, site_content)}
   <main class="placeholder" style="--menu-offset:{menu_offset_px(site_content, active)};--menu-mobile-offset:{menu_mobile_offset_px(site_content, active)};{placeholder_bg_style}"><section class="placeholder__card"><h1>{title}</h1><p>Раздел будет собираться после ядра B2B-магазина и админки.</p></section></main>
-{age_gate_markup(site_content)}
-</body>
-</html>"""
+{public_page_end(site_content)}"""
 
 
 def business_guest_page(content: dict[str, Any] | None = None) -> str:
@@ -1560,9 +1578,7 @@ def business_guest_page(content: dict[str, Any] | None = None) -> str:
   <main class="business-guest" style="--menu-offset:{menu_offset_px(site_content, 'business')};--menu-mobile-offset:{menu_mobile_offset_px(site_content, 'business')}; --business-guest-font-size:{message_size}; --business-guest-font-weight:{message_weight};{business_bg_style}">
     <p class="business-guest__message">{cms_text(message)}</p>
   </main>
-{age_gate_markup(site_content)}
-</body>
-</html>"""
+{public_page_end(site_content)}"""
 
 
 def business_storefront_page(content: dict[str, Any] | None = None) -> str:
@@ -2097,6 +2113,4 @@ def business_storefront_page(content: dict[str, Any] | None = None) -> str:
     renderCart();
     loadCatalog();
   </script>
-{age_gate_markup(site_content)}
-</body>
-</html>"""
+{public_page_end(site_content)}"""
