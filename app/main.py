@@ -340,10 +340,16 @@ class StammApp:
                     else:
                         self.send_html(page("404", "<main class='login'><div class='card'>Favicon не найден.</div></main>"), HTTPStatus.NOT_FOUND)
                     return
-                if path.startswith("/media/"):
-                    media_path = Path("var/media") / path.removeprefix("/media/")
-                    if media_path.exists() and media_path.is_file() and media_path.resolve().is_relative_to(Path("var/media").resolve()):
-                        self.send_media_file(media_path)
+                if path.startswith(("/media/", "/static/fonts/")):
+                    if path.startswith("/media/"):
+                        asset_root = Path("var/media").resolve()
+                        asset_name = path.removeprefix("/media/")
+                    else:
+                        asset_root = Path(__file__).resolve().parent / "static" / "fonts"
+                        asset_name = path.removeprefix("/static/fonts/")
+                    asset_path = (asset_root / asset_name).resolve()
+                    if asset_path.is_relative_to(asset_root) and asset_path.is_file():
+                        self.send_media_file(asset_path)
                     else:
                         self.send_html(page("404", "<main class='login'><div class='card'>Файл не найден.</div></main>"), HTTPStatus.NOT_FOUND)
                     return
