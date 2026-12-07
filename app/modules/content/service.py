@@ -5,6 +5,8 @@ import re
 import sqlite3
 from typing import Any
 
+from app.modules.content.footer import footer_links, footer_settings, public_pages, visible_footer_links
+
 HOME_DEFAULTS = {
     "home_hero_title": "STAMM",
     "home_hero_subtitle": "BREWING",
@@ -301,7 +303,23 @@ def get_public_site_content(conn: sqlite3.Connection, include_hidden: bool = Fal
             "items": gallery["items"],
         })
     gallery["sections"] = sorted(normalized_gallery_sections, key=lambda section: (section["sort_order"], section["title"]))
+    pages = public_pages(conn, include_hidden)
+    footer = footer_settings(settings.get("public_footer_json", ""))
+    links = footer_links(conn) if include_hidden or footer["enabled"] else []
+    if not include_hidden:
+        menu.extend(
+            {"key": entry["path"], "label": entry["title"], "href": entry["path"]}
+            for entry in pages if entry["show_in_menu"]
+        )
+        links = visible_footer_links(links, pages, settings.get("site_public_base_url") or SITE_DEFAULTS["site_public_base_url"])
     return {
+        "pages": pages,
+        "footer": footer,
+        "footer_links": links,
+        "cookie_policy_href": next(
+            (entry["path"] for entry in pages if entry["path"] == "/cookies" and entry["is_published"]),
+            None,
+        ),
         "home": {**HOME_DEFAULTS, **settings},
         "contacts": contacts,
         "typography": {**TYPOGRAPHY_DEFAULTS, **settings},

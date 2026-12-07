@@ -26,6 +26,7 @@ from app.integrations.moysklad.settings_service import (
     serialize_settings,
     test_saved_connection,
 )
+from app.modules.admin.content_views import footer_management_page, public_pages_management_page
 from app.modules.admin.views import admin_catalog_page, b2b_orders_page, content_management_page, customer_accounts_page, dashboard, email_management_page, login_page, moysklad_settings_page, page, placeholder, profile_page
 from app.modules.b2b.service import send_order_to_moysklad
 from app.modules.catalog.service import admin_catalog_items, assign_product_beer_style, assign_product_container_type, beer_styles, business_min_order_amount_minor, public_catalog, publish_product, save_beer_style
@@ -48,6 +49,7 @@ from app.modules.account.service import (
     set_customer_account_status,
     utc_now_iso,
 )
+from app.modules.content.footer import public_pages, save_footer, save_footer_link, save_public_page
 from app.modules.content.service import ensure_public_content_defaults, get_public_site_content, save_public_content
 from app.modules.email.service import (
     email_logs,
@@ -74,6 +76,7 @@ from app.modules.public_views import (
     business_guest_page,
     business_storefront_page,
     beer_page,
+    cms_public_page,
     contacts_page,
     gallery_page,
     home_page,
@@ -129,9 +132,13 @@ def robots_txt(content: dict[str, Any], settings: Settings) -> str:
 
 def sitemap_xml(content: dict[str, Any], settings: Settings) -> str:
     base_url = _site_base_url(content, settings)
+    paths = [
+        *INDEXABLE_PUBLIC_ROUTES,
+        *(entry["path"] for entry in content.get("pages", []) if entry["is_published"] and entry["allow_indexing"]),
+    ]
     urls = "".join(
         f"  <url><loc>{base_url}{path}</loc><changefreq>weekly</changefreq><priority>{'1.0' if path == '/' else '0.8'}</priority></url>\n"
-        for path in INDEXABLE_PUBLIC_ROUTES
+        for path in paths
     )
     return f"""<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
@@ -482,6 +489,14 @@ class StammApp:
                     if path == "/admin/b2b-orders":
                         self.send_html(b2b_orders_page(user["email"], admin_b2b_orders(app.conn)))
                         return
+                    if path in {"/admin/footer", "/admin/pages"}:
+                        query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                        result = query.get("result", [None])[0]
+                        if path == "/admin/footer":
+                            self.send_html(footer_management_page(user["email"], get_public_site_content(app.conn, include_hidden=True), result=result))
+                        else:
+                            self.send_html(public_pages_management_page(user["email"], public_pages(app.conn, include_hidden=True), edit=query.get("edit", [""])[0], result=result))
+                        return
                     if path == "/admin/content":
                         query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
                         self.send_html(content_management_page(user["email"], get_public_site_content(app.conn, include_hidden=True), result=query.get("result", [None])[0], error=query.get("error", [None])[0]))
@@ -522,6 +537,10 @@ class StammApp:
                         query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
                         self.send_html(profile_page(user["email"], result=query.get("result", [None])[0], error=query.get("error", [None])[0]))
                         return
+                entry = next((entry for entry in public_content["pages"] if entry["path"] == path), None)
+                if entry is not None:
+                    self.send_html(cms_public_page(entry, public_content), headers={"Cache-Control": "no-store"})
+                    return
                 self.send_html(page("404", "<main class='login'><div class='card'>Страница не найдена.</div></main>"), HTTPStatus.NOT_FOUND)
 
             def do_POST(self) -> None:  # noqa: N802
@@ -984,6 +1003,38 @@ class StammApp:
                         send_password_reset(app.conn, app.settings, account["email"])
                         self.redirect("/admin/users?result=" + urllib.parse.quote("Ссылка восстановления пароля отправлена пользователю."))
                         return
+                if path in {"/admin/footer", "/admin/footer/link", "/admin/pages"}:
+                    user = self.require_admin()
+                    if user is None:
+                        return
+                    form = self.read_form()
+                    try:
+                        # Keep CMS writes isolated from other request transactions.
+                        conn = connect(app.settings.sqlite_path)
+                        try:
+                            if path == "/admin/pages":
+                                save_public_page(conn, form)
+                            elif path == "/admin/footer/link":
+                                content = get_public_site_content(conn, include_hidden=True)
+                                save_footer_link(conn, form, _site_base_url(content, app.settings))
+                            else:
+                                save_footer(conn, form)
+                        finally:
+                            conn.close()
+                    except ValueError as exc:
+                        if path == "/admin/pages":
+                            pages = public_pages(app.conn, include_hidden=True)
+                            html = public_pages_management_page(user["email"], pages, edit=form.get("id") or "new", error=str(exc), form=form)
+                        else:
+                            html = footer_management_page(user["email"], get_public_site_content(app.conn, include_hidden=True), error=str(exc))
+                        self.send_html(html, HTTPStatus.BAD_REQUEST)
+                        return
+                    target = "/admin/pages" if path == "/admin/pages" else "/admin/footer"
+                    query = {"result": "Изменения сохранены"}
+                    if path == "/admin/pages" and form.get("id"):
+                        query["edit"] = form["id"]
+                    self.redirect(target + "?" + urllib.parse.urlencode(query))
+                    return
                 if path == "/admin/content/save":
                     user = self.require_admin()
                     if user is None:

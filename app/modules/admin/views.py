@@ -10,6 +10,8 @@ NAV_ITEMS = [
     ("/admin/moysklad", "МойСклад"),
     ("/admin/b2b-orders", "B2B-заказы"),
     ("/admin/content", "Контент"),
+    ("/admin/pages", "Страницы сайта"),
+    ("/admin/footer", "Подвал сайта / Footer"),
     ("/admin/users", "Пользователи и роли"),
     ("/admin/email", "Почта"),
     ("/admin/profile", "Профиль"),
