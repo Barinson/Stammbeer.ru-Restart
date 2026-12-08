@@ -8,7 +8,12 @@
   const openers = document.querySelectorAll("[data-cookie-settings]");
   const map = document.querySelector("[data-consent-map]");
   const footer = document.querySelector(".site-footer");
-  const { version, counter, page, webvisor } = notice.dataset;
+  const { version, counter, page, webvisor, days } = notice.dataset;
+  const lifetime = Number(days) * 86400000;
+  const noticeError = document.getElementById("cookieConsentError");
+  const panelError = document.getElementById("cookiePreferencesError");
+  const pendingPrefix = "stamm_cookie_consent_pending:";
+  const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
   const key = "stamm_cookie_consent";
   const ageKey = "stamm_age_confirmed_session";
   let memoryChoice;
@@ -16,12 +21,18 @@
   let started = false;
   let reloading = false;
   let focusedOpener;
+  let expiryTimer;
+  let decision = 0;
+  let submittingGrant = false;
+  let rejectedChoice;
+  const pending = new Map();
+  let draining;
 
   function storedChoice(storageName) {
     try {
       const record = JSON.parse(window[storageName].getItem(key));
       const timestamp = typeof record?.updatedAt === "string" ? Date.parse(record.updatedAt) : NaN;
-      return record?.version === version && typeof record.analytics === "boolean"
+      return typeof record?.version === "string" && typeof record.analytics === "boolean"
         && Number.isFinite(timestamp) && new Date(timestamp).toISOString() === record.updatedAt
         ? record : null;
     } catch {
@@ -29,12 +40,21 @@
     }
   }
 
-  function choice() {
+  function savedChoice() {
     return memoryChoice ?? storedChoice("sessionStorage") ?? storedChoice("localStorage");
   }
 
-  function save(analytics) {
-    const record = { version, analytics, updatedAt: new Date().toISOString() };
+  function choice() {
+    const record = savedChoice();
+    if (!record || record.version !== version) return null;
+    const age = Date.now() - Date.parse(record.updatedAt);
+    if (age < 0 || age >= lifetime) return null;
+    if (record.analytics && !(uuidPattern.test(record.consentId) && uuidPattern.test(record.eventId))) return null;
+    return record;
+  }
+
+  function save(record) {
+    const { analytics } = record;
     // A grant must survive a storage read. An in-memory refusal remains safe
     // when the browser blocks both stores.
     memoryChoice = analytics ? undefined : record;
@@ -63,6 +83,75 @@
     }
   }
 
+  function newId() {
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    bytes[6] = (bytes[6] & 15) | 64;
+    bytes[8] = (bytes[8] & 63) | 128;
+    const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+    return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
+  }
+
+  async function sendEvent(event) {
+    const response = await fetch("/api/public/cookie-consent", {
+      method: "POST",
+      credentials: "omit",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(event),
+      keepalive: true,
+      signal: AbortSignal.timeout(8000),
+    });
+    if (response.ok && (await response.json()).eventId === event.eventId) return true;
+    if (response.status === 400 || response.status === 409) return false;
+    throw new Error("Cookie consent journal unavailable");
+  }
+
+  function forgetPending(id) {
+    pending.delete(id);
+    for (const storageName of ["localStorage", "sessionStorage"]) {
+      try { window[storageName].removeItem(pendingPrefix + id); } catch { /* Optional retry. */ }
+    }
+  }
+
+  function restorePending() {
+    for (const storageName of ["localStorage", "sessionStorage"]) {
+      try {
+        const storage = window[storageName];
+        for (const item of Object.keys(storage)) {
+          if (!item.startsWith(pendingPrefix)) continue;
+          try {
+            const event = JSON.parse(storage.getItem(item));
+            if (event?.analytics === false && item === pendingPrefix + event.eventId && uuidPattern.test(event.eventId)) {
+              pending.set(event.eventId, event);
+            }
+          } catch { /* Ignore malformed retry records. */ }
+        }
+      } catch { /* Storage can be disabled. */ }
+    }
+  }
+
+  function flushPending() {
+    if (!draining) {
+      draining = (async () => {
+        for (const event of pending.values()) {
+          await sendEvent(event);
+          forgetPending(event.eventId);
+        }
+      })().then(() => true, () => false).finally(() => { draining = undefined; });
+    }
+    return draining;
+  }
+
+  function queueRefusal(event) {
+    pending.set(event.eventId, event);
+    for (const storageName of ["localStorage", "sessionStorage"]) {
+      try {
+        window[storageName].setItem(pendingPrefix + event.eventId, JSON.stringify(event));
+        break;
+      } catch { /* Retain the refusal in memory if both stores are blocked. */ }
+    }
+    void flushPending();
+  }
+
   function ageConfirmed() {
     if (document.documentElement.dataset.ageConfirmed === "yes") return true;
     try { return sessionStorage.getItem(ageKey) === "yes"; } catch { return false; }
@@ -75,12 +164,13 @@
 
   function cleanupAnalytics() {
     const isMetrika = (name) => /^_ym(?:_|\d+_)/.test(name);
+    const counterStorage = /^_ym\d+:\d+_[\w-]+$/;
     for (const storageName of ["localStorage", "sessionStorage"]) {
       try {
         const storage = window[storageName];
         for (let index = storage.length - 1; index >= 0; index--) {
           const name = storage.key(index);
-          if (isMetrika(name)) storage.removeItem(name);
+          if (isMetrika(name) || counterStorage.test(name)) storage.removeItem(name);
         }
       } catch { /* Storage can be disabled. */ }
     }
@@ -175,7 +265,13 @@
   }
 
   function sync() {
+    const stored = savedChoice();
     const current = choice();
+    window.clearTimeout(expiryTimer);
+    if (current) {
+      const remaining = Date.parse(current.updatedAt) + lifetime - Date.now();
+      expiryTimer = window.setTimeout(sync, Math.min(2147483647, Math.max(1, remaining)));
+    }
     if (analyticsAllowed()) {
       startAnalytics();
       if (map && !map.hasAttribute("src")) {
@@ -184,8 +280,10 @@
       }
     } else if (tag || map?.hasAttribute("src")) {
       stopAnalytics(true);
-    } else if (current?.analytics === false) {
-      cleanupAnalytics();
+    } else if (stored && (current?.analytics === false || !current)) {
+      const marker = stored.updatedAt + ":" + stored.analytics;
+      if (rejectedChoice !== marker) cleanupAnalytics();
+      rejectedChoice = marker;
     }
     notice.hidden = !panel.hidden || Boolean(current) || !ageConfirmed() || notice.dataset.notice !== "1" || !counter;
     updateOffset();
@@ -217,18 +315,52 @@
     if (event.key === "Escape") { closePanel(); sync(); }
   });
   for (const button of document.querySelectorAll("[data-consent]")) {
-    button.addEventListener("click", () => {
-      const analytics = button.dataset.consent === "save" ? checkbox.checked : button.dataset.consent === "accept";
-      const persisted = save(analytics);
-      if (!panel.hidden) closePanel();
-      if (!analytics) stopAnalytics(persisted);
-      if (!reloading) sync();
+    button.addEventListener("click", async () => {
+      const action = button.dataset.consent;
+      const analytics = action === "save" ? checkbox.checked : action === "accept";
+      if (analytics && submittingGrant) return;
+      const previous = savedChoice();
+      const consentId = uuidPattern.test(previous?.consentId) ? previous.consentId : newId();
+      const type = !analytics && previous?.analytics === true ? "revoke"
+        : action === "save" ? "change" : analytics ? "grant" : "refuse";
+      const event = { eventId: newId(), consentId, version, analytics, type };
+      const record = { version, analytics, updatedAt: new Date().toISOString(), consentId, eventId: event.eventId };
+      const currentDecision = ++decision;
+      noticeError.hidden = panelError.hidden = true;
+      const journalError = panel.hidden ? noticeError : panelError;
+      if (!analytics) {
+        const persisted = save(record);
+        if (!panel.hidden) closePanel();
+        queueRefusal(event);
+        stopAnalytics(persisted);
+        if (!reloading) sync();
+        return;
+      }
+      submittingGrant = true;
+      try {
+        restorePending();
+        if (!(await flushPending()) || currentDecision !== decision) return;
+        const recorded = await sendEvent(event);
+        if (currentDecision !== decision) return;
+        if (!recorded || !save(record)) {
+          journalError.hidden = false;
+          return;
+        }
+        if (!panel.hidden) closePanel();
+        sync();
+      } catch {
+        if (currentDecision === decision) journalError.hidden = false;
+      } finally {
+        submittingGrant = false;
+        if (currentDecision === decision && !choice()?.analytics) journalError.hidden = false;
+      }
     });
   }
 
   window.addEventListener("stamm:age-confirmed", sync);
   window.addEventListener("storage", (event) => {
     if (event.key !== key && event.key !== null) return;
+    decision++;
     memoryChoice = undefined;
     try { sessionStorage.removeItem(key); } catch { /* Optional fallback. */ }
     sync();
@@ -243,5 +375,8 @@
     window.addEventListener("scroll", updateOffset, { passive: true });
     new ResizeObserver(updateOffset).observe(footer);
   }
+  restorePending();
+  void flushPending();
+  window.addEventListener("online", () => { void flushPending(); });
   sync();
 })();

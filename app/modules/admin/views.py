@@ -1068,6 +1068,7 @@ def content_management_page(user_email: str, content: dict[str, object], result:
                 <label>Путь согласия на веб-аналитику<input name="site_cookie_analytics_consent_path" value="{escape(str(site.get("site_cookie_analytics_consent_path") or ""))}" placeholder="/web-analytics-consent"></label>
                 <label>Версия согласия<input name="site_cookie_consent_version" value="{escape(str(site.get("site_cookie_consent_version") or ""))}" maxlength="32" pattern="[A-Za-z0-9._\\-]+"></label>
               </div>
+              <label>Срок действия выбора cookie (дней)<input type="number" name="site_cookie_consent_days" min="1" max="9999" step="1" value="{escape(str(site.get("site_cookie_consent_days") or "180"))}"></label>
               <p class="muted">Ссылки появляются после публикации соответствующих страниц в CMS. Смена версии запрашивает выбор заново.</p>
               <input type="hidden" name="site_yandex_metrika_enabled" value="0">
               <label><input type="checkbox" name="site_yandex_metrika_enabled" value="1"{" checked" if site.get("site_yandex_metrika_enabled") == "1" else ""}> Включить Яндекс Метрику</label>
