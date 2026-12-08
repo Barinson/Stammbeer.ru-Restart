@@ -30,7 +30,9 @@ TAG_FIXTURE = """
 window.ym = (id, method, ...options) => {
   (window.metrikaCalls ||= []).push([id, method, ...options]);
   if (method === "init") {
-    document.cookie = "_ym_uid=demo; Path=/";
+    for (const name of ["_ym_d", "_ym_isad", "_ym_uid", "_ym_visorc"]) {
+      document.cookie = name + "=demo; Path=/";
+    }
     try { localStorage.setItem("_ym110732851_lsid", "demo"); } catch {}
     sessionStorage.setItem("_ym_retryReqs", "demo");
   }
@@ -56,8 +58,8 @@ class CookieConsentBrowserTest(unittest.TestCase):
         ))
         conn = cls.app.conn
         cls.addClassCleanup(conn.close)
-        cookie_page = next(entry for entry in public_pages(conn, True) if entry["path"] == "/cookies")
-        save_public_page(conn, {"id": cookie_page["id"], "title": cookie_page["title"], "is_published": "1"})
+        for entry in public_pages(conn, True):
+            save_public_page(conn, {"id": entry["id"], "title": entry["title"], "is_published": "1"})
         account = conn.execute(
             """INSERT INTO customer_accounts (email, password_hash, inn, counterparty_id, counterparty_href,
                 counterparty_name) VALUES ('customer@example.test', 'fixture', '1234567890', 'test',
@@ -99,7 +101,9 @@ class CookieConsentBrowserTest(unittest.TestCase):
 
     def route(self, route):
         url = urlsplit(route.request.url)
-        if url.hostname == "127.0.0.1":
+        if url.hostname == "127.0.0.1" and url.path == "/favicon.ico":
+            route.fulfill(status=204, body="")
+        elif url.hostname == "127.0.0.1":
             route.continue_()
         elif url.hostname in METRIKA_HOSTS and url.path.endswith("/tag.js"):
             route.fulfill(content_type="text/javascript", body=TAG_FIXTURE)
@@ -202,7 +206,7 @@ class CookieConsentBrowserTest(unittest.TestCase):
         self.assertTrue(page.url.endswith("/account/login"))
         for path in ("/account/register", "/account/login", "/account/password-reset",
                      "/account/password-reset/confirm?token=private", "/account/verify-email?token=private",
-                     "/business", "/business/catalog", "/cookies", "/?email=private"):
+                     "/business", "/business/catalog", "/privacy-policy", "/cookies", "/?email=private"):
             self.navigate(page, path)
             self.assertFalse(self.metrika(), path)
         context.add_cookies([
@@ -255,11 +259,16 @@ class CookieConsentBrowserTest(unittest.TestCase):
         self.accept(page)
         other = context.new_page()
         self.watch(other)
-        self.navigate(other, "/cookies")
+        self.navigate(other, "/beer")
+        other.locator("#ageGateConfirm").click()
+        other.wait_for_function("() => (window.metrikaCalls || []).some(call => call[1] === 'hit')")
+        self.assertEqual(self.count_tags(), 2)
         self.open_settings(other)
-        with page.expect_navigation(wait_until="load"):
+        with page.expect_navigation(wait_until="load"), other.expect_navigation(wait_until="load"):
             other.locator('#cookiePreferences [data-consent="reject"]').click()
-        self.assertEqual(self.count_tags(), 1)
+        self.assertEqual(self.count_tags(), 2)
+        self.assertEqual(page.evaluate("sessionStorage.getItem('fixtureDestruct')"), "110732851")
+        self.assertEqual(other.evaluate("sessionStorage.getItem('fixtureDestruct')"), "110732851")
         self.assert_clean(context, page)
         self.assertFalse(page.evaluate(f"JSON.parse(localStorage.getItem('{KEY}')).analytics"))
         self.assertEqual(self.errors, [])
@@ -293,6 +302,76 @@ class CookieConsentBrowserTest(unittest.TestCase):
             page.locator('#cookiePreferences [data-consent="reject"]').click()
         expect(page.locator(".map-external-link")).to_be_visible()
         self.assertIsNone(page.locator("[data-consent-map]").get_attribute("src"))
+
+    def test_unpersisted_grant_cannot_load_analytics(self):
+        context, page = self.tab()
+        context.add_init_script("""for (const name of ['localStorage', 'sessionStorage']) {
+          Object.defineProperty(window, name, {
+            get() { throw new DOMException('Storage blocked', 'SecurityError'); }
+          });
+        }""")
+        self.navigate(page)
+        self.confirm_age(page)
+        page.locator('#cookieNotice [data-consent="accept"]').click()
+        expect(page.locator("#cookieNotice")).to_be_visible()
+        self.assertFalse(self.metrika())
+        page.locator('#cookieNotice [data-consent="reject"]').click()
+        expect(page.locator("#cookieNotice")).to_be_hidden()
+        self.assertFalse(self.metrika())
+        self.assertEqual(self.errors, [])
+
+    def test_unknown_or_corrupted_consent_never_loads_analytics(self):
+        for value in (None, "", "null", "false", '"false"', "{broken",
+                      '{"version":"2","analytics":"false","updatedAt":"2026-01-01T00:00:00.000Z"}',
+                      '{"version":"1","analytics":true,"updatedAt":"2026-01-01T00:00:00.000Z"}',
+                      '{"version":"2","analytics":true,"updatedAt":"1"}'):
+            with self.subTest(value=value):
+                context, page = self.tab()
+                self.navigate(page)
+                if value is not None:
+                    page.evaluate("([key, value]) => localStorage.setItem(key, value)", [KEY, value])
+                self.confirm_age(page)
+                self.assertFalse(self.metrika())
+                self.assert_clean(context, page)
+        self.assertEqual(self.errors, [])
+
+    def test_no_consent_does_not_scrub_old_tracking_data(self):
+        context, page = self.tab()
+        context.add_cookies([{"name": "_ym_d", "value": "legacy", "url": self.base}])
+        context.add_init_script("if (!sessionStorage.getItem('seeded')) { "
+                                "localStorage.setItem('_ym110732851_lsid', 'legacy'); "
+                                "sessionStorage.setItem('seeded', '1'); }")
+        self.navigate(page)
+        self.confirm_age(page)
+        self.assertTrue(any(c["name"] == "_ym_d" for c in context.cookies()))
+        self.assertEqual(page.evaluate("localStorage.getItem('_ym110732851_lsid')"), "legacy")
+        self.assertFalse(self.metrika())
+        page.locator('#cookieNotice [data-consent="reject"]').click()
+        self.assert_clean(context, page)
+        other = context.new_page()
+        self.watch(other)
+        self.navigate(other, "/gallery")
+        other.locator("#ageGateConfirm").click()
+        expect(other.locator("#cookieNotice")).to_be_hidden()
+        self.assertFalse(self.metrika())
+
+    def test_revocation_while_tag_is_in_flight(self):
+        context, page = self.tab()
+        late_requests = []
+        page.route("https://mc.yandex.ru/metrika/tag.js?*", lambda route: late_requests.append(route))
+        self.navigate(page)
+        self.confirm_age(page)
+        with page.expect_request(lambda request: "/metrika/tag.js?" in request.url):
+            page.locator('#cookieNotice [data-consent="accept"]').click()
+        self.open_settings(page)
+        with page.expect_navigation(wait_until="load"):
+            page.locator('#cookiePreferences [data-consent="reject"]').click()
+        self.assertEqual(len(late_requests), 1)
+        late_requests[0].fulfill(content_type="text/javascript", body=TAG_FIXTURE)
+        self.assertEqual(self.count_tags(), 1)
+        self.assertFalse(any("/watch/" in url for url in self.metrika()))
+        self.assert_clean(context, page)
+        self.assertEqual(self.errors, [])
 
     def test_mobile_controls_and_optional_screenshots(self):
         directory = os.getenv("STAMM_CONSENT_SCREENSHOTS")

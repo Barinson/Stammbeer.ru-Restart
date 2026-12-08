@@ -20,8 +20,9 @@
   function storedChoice(storageName) {
     try {
       const record = JSON.parse(window[storageName].getItem(key));
+      const timestamp = typeof record?.updatedAt === "string" ? Date.parse(record.updatedAt) : NaN;
       return record?.version === version && typeof record.analytics === "boolean"
-        && typeof record.updatedAt === "string" && Number.isFinite(Date.parse(record.updatedAt))
+        && Number.isFinite(timestamp) && new Date(timestamp).toISOString() === record.updatedAt
         ? record : null;
     } catch {
       return null;
@@ -34,7 +35,9 @@
 
   function save(analytics) {
     const record = { version, analytics, updatedAt: new Date().toISOString() };
-    memoryChoice = record;
+    // A grant must survive a storage read. An in-memory refusal remains safe
+    // when the browser blocks both stores.
+    memoryChoice = analytics ? undefined : record;
     try {
       localStorage.setItem(key, JSON.stringify(record));
       try { sessionStorage.removeItem(key); } catch { /* Optional fallback. */ }
@@ -181,7 +184,7 @@
       }
     } else if (tag || map?.hasAttribute("src")) {
       stopAnalytics(true);
-    } else if (!current?.analytics) {
+    } else if (current?.analytics === false) {
       cleanupAnalytics();
     }
     notice.hidden = !panel.hidden || Boolean(current) || !ageConfirmed() || notice.dataset.notice !== "1" || !counter;
