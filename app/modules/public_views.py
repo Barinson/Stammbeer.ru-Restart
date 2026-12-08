@@ -7,6 +7,7 @@ from app.timezone import format_moscow_datetime
 from urllib.parse import quote
 from typing import Any
 
+from app.modules.content.consent_view import analytics_path, cookie_consent_markup
 from app.modules.content.footer_view import FOOTER_CSS, public_footer
 from app.modules.content.service import ACTION_DEFAULTS, BUSINESS_DEFAULTS, CONTACT_DEFAULTS, GALLERY_DEFAULTS, HOME_DEFAULTS, LAYOUT_DEFAULTS, MENU_DEFAULTS, SITE_DEFAULTS, TYPOGRAPHY_DEFAULTS
 
@@ -71,33 +72,10 @@ def favicon_root_href(content: dict[str, Any] | None) -> tuple[str, str]:
 
 
 
-def yandex_metrika_counter(content: dict[str, Any] | None = None) -> str:
-    site_content = public_content_or_defaults(content)
-    site = site_content.get("site") or {}
-    counter_id = str(site.get("site_yandex_metrika_id", "")).strip()
-    if not counter_id.isdigit():
-        return ""
-    escaped_id = escape(counter_id)
-    return f"""
-  <!-- Yandex.Metrika counter -->
-  <script type="text/javascript">
-      window.dataLayer = window.dataLayer || [];
-      (function(m,e,t,r,i,k,a){{
-          m[i]=m[i]||function(){{(m[i].a=m[i].a||[]).push(arguments)}};
-          m[i].l=1*new Date();
-          for (var j = 0; j < document.scripts.length; j++) {{if (document.scripts[j].src === r) {{ return; }}}}
-          k=e.createElement(t),a=e.getElementsByTagName(t)[0],k.async=1,k.src=r,a.parentNode.insertBefore(k,a)
-      }})(window, document,'script','https://mc.yandex.ru/metrika/tag.js?id={escaped_id}', 'ym');
-
-      ym({escaped_id}, 'init', {{ssr:true, webvisor:true, clickmap:true, ecommerce:"dataLayer", referrer: document.referrer, url: location.href, accurateTrackBounce:true, trackLinks:true}});
-  </script>
-  <noscript><div><img src="https://mc.yandex.ru/watch/{escaped_id}" style="position:absolute; left:-9999px;" alt="" /></div></noscript>
-  <!-- /Yandex.Metrika counter -->"""
-
 def public_head(content: dict[str, Any] | None = None) -> str:
     href, mime_type = favicon_root_href(content)
     footer_style = f"<style>{FOOTER_CSS}</style>" if ((content or {}).get("footer") or {}).get("enabled") else ""
-    return f'{PUBLIC_HEAD}{footer_style}\n  <link rel="icon" type="{escape(mime_type)}" href="{escape(href)}">{yandex_metrika_counter(content)}'
+    return f'{PUBLIC_HEAD}{footer_style}\n  <meta name="referrer" content="no-referrer">\n  <link rel="icon" type="{escape(mime_type)}" href="{escape(href)}">'
 
 
 def seo_head(content: dict[str, Any] | None, page_key: str, path: str, title: str | None = None, description: str | None = None, robots: str = "index,follow") -> str:
@@ -199,8 +177,9 @@ BASE_CSS = """
       margin-inline:auto;
       padding:14px 18px;
       overflow:auto;
-      align-items:center;
-      gap:16px;
+      align-items:stretch;
+      flex-direction:column;
+      gap:12px;
       background:var(--deep-hop);
       color:var(--foam);
       border:1px solid rgba(199,177,102,.42);
@@ -212,7 +191,6 @@ BASE_CSS = """
     }
     .cookie-notice:not([hidden]) { display:flex; }
     body.age-gate-pending .cookie-notice, body.mobile-nav-open .cookie-notice { display:none; }
-    .cookie-notice.is-dismissed { opacity:0; visibility:hidden; pointer-events:none; }
     .cookie-notice p { margin:0; overflow-wrap:anywhere; }
     .cookie-notice button {
       flex:none;
@@ -226,6 +204,17 @@ BASE_CSS = """
       font-weight:900;
       cursor:pointer;
     }
+    .cookie-actions { display:flex; flex-wrap:wrap; gap:8px; }
+    .cookie-actions > button { flex:1 1 auto; min-width:0; overflow-wrap:anywhere; }
+    .cookie-notice a { display:inline-block; margin-top:4px; }
+    .cookie-preferences-main { position:relative; }
+    .cookie-preferences-main h2 { font-size:1.15em; margin:0 40px 10px 0; }
+    .cookie-preferences-main .cookie-close { position:absolute; top:-5px; right:0; min-height:36px; width:36px; padding:0; }
+    .cookie-toggle { display:flex; align-items:center; gap:8px; margin:10px 0 0; cursor:pointer; }
+    .cookie-toggle input { width:18px; height:18px; accent-color:var(--golden-malt); }
+    .cookie-settings-link { font:inherit; color:inherit; text-align:left; text-decoration:underline;
+      border:0; background:none; padding:0; cursor:pointer; }
+    .cookie-settings-fallback { padding:8px min(6vw,72px); font-size:.875rem; }
     .cookie-notice button:focus-visible { outline:2px solid var(--foam); outline-offset:3px; }
     @media (prefers-reduced-motion:reduce) {
       .cookie-notice { transition:none; }
@@ -254,7 +243,8 @@ BASE_CSS = """
       .age-gate__card h2 { font-size:clamp(30px,12vw,42px); }
       .age-gate__card p { font-size:15px; }
       .age-gate__card button { padding:11px 16px; font-size:14px; }
-      .cookie-notice { flex-direction:column; align-items:flex-start; gap:10px; padding:12px 14px; }
+      .cookie-notice { gap:10px; padding:12px 14px; }
+      .cookie-actions > button { padding:8px 12px; font-size:.875rem; }
     }
 """
 
@@ -362,63 +352,6 @@ def public_nav(active: str, content: dict[str, Any] | None = None) -> str:
         if (event.key === "Escape") setOpen(false);
       }});
     }})();
-  </script>
-{cookie_notice_markup(site_content["cookie_policy_href"])}"""
-
-
-def cookie_notice_markup(policy_href: str | None = None) -> str:
-    policy_link = f' <a href="{escape(policy_href)}">Использование файлов cookie</a>' if policy_href else ""
-    return f"""
-  <section class="cookie-notice" id="cookieNotice" aria-label="Использование cookie" hidden>
-    <p>Мы используем файлы cookie для корректной работы сайта и сбора статистики. Продолжая использовать сайт, вы соглашаетесь с использованием cookie.{policy_link}</p>
-    <button type="button">Принять</button>
-  </section>
-  <script>
-    (function () {{
-      const COOKIE_NOTICE_VERSION = "1";
-      const storageKey = "stamm_cookie_notice_version";
-      const notice = document.getElementById("cookieNotice");
-      const accept = notice.querySelector("button");
-
-      function isAccepted() {{
-        try {{
-          return window.localStorage.getItem(storageKey) === COOKIE_NOTICE_VERSION;
-        }} catch (error) {{
-          return false;
-        }}
-      }}
-
-      if (isAccepted()) return;
-
-      accept.addEventListener("click", function () {{
-        try {{
-          window.localStorage.setItem(storageKey, COOKIE_NOTICE_VERSION);
-        }} catch (error) {{
-          // Keep the notice dismissible when browser storage is unavailable.
-        }}
-        notice.inert = true;
-        notice.classList.add("is-dismissed");
-      }});
-
-      window.addEventListener("pageshow", function (event) {{
-        if (event.persisted && isAccepted()) notice.hidden = true;
-      }});
-
-      document.addEventListener("DOMContentLoaded", function () {{
-        const footer = document.querySelector(".site-footer");
-        if (!footer) return;
-        function avoidFooter() {{
-          const overlap = Math.max(0, window.innerHeight - footer.getBoundingClientRect().top);
-          notice.style.setProperty("--cookie-footer-offset", overlap + "px");
-        }}
-        window.addEventListener("scroll", avoidFooter, {{ passive: true }});
-        window.addEventListener("resize", avoidFooter);
-        new ResizeObserver(avoidFooter).observe(footer);
-        avoidFooter();
-      }});
-
-      notice.hidden = false;
-    }})();
   </script>"""
 
 
@@ -454,8 +387,10 @@ def age_gate_markup(content: dict[str, Any] | None = None) -> str:
       const rejectButton = document.getElementById("ageGateReject");
       if (!gate || !button || !rejectButton) return;
       function unlock() {{
+        document.documentElement.dataset.ageConfirmed = "yes";
         gate.classList.add("is-hidden");
         document.body.classList.remove("age-gate-pending");
+        window.dispatchEvent(new Event("stamm:age-confirmed"));
       }}
       try {{
         if (window.sessionStorage.getItem(storageKey) === "yes") {{
@@ -479,9 +414,11 @@ def age_gate_markup(content: dict[str, Any] | None = None) -> str:
   </script>"""
 
 
-def public_page_end(content: dict[str, Any], show_age_gate: bool = True) -> str:
+def public_page_end(content: dict[str, Any], show_age_gate: bool = True, page_key: str = "", path: str = "") -> str:
     gate = age_gate_markup(content) if show_age_gate else ""
-    return f"{public_footer(content)}{gate}\n</body>\n</html>"
+    footer = public_footer(content)
+    consent = cookie_consent_markup(content, analytics_path(page_key, path), bool(footer))
+    return f"{footer}{gate}{consent}\n</body>\n</html>"
 
 
 def cms_public_page(entry: dict[str, Any], content: dict[str, Any]) -> str:
@@ -750,7 +687,7 @@ def home_page(content: dict[str, Any] | None = None) -> str:
       </section>
     </section>
   </main>
-{public_page_end(site_content)}"""
+{public_page_end(site_content, page_key="home", path="/")}"""
 
 ACCOUNT_CSS = """
     .account-shell { min-height:calc(100vh - 88px); padding:96px min(5vw,56px) 56px; background:radial-gradient(circle at 20% 20%, rgba(199,177,102,.14), transparent 30%), linear-gradient(135deg, var(--noble-hop), var(--deep-hop)); }
@@ -1226,7 +1163,7 @@ def contacts_page(content: dict[str, Any] | None = None) -> str:
         for item in visible_phones
     ) or "<li><span>Телефон</span><strong>Скоро появится</strong></li>"
     map_query = quote(title or "Stamm Brewing")
-    map_src = f"https://yandex.ru/map-widget/v1/?ll={escape(lng)}%2C{escape(lat)}&z={escape(zoom)}&mode=search&text={map_query}&pt={escape(lng)}%2C{escape(lat)}%2Cpm2goldm"
+    map_src = f"https://yandex.ru/map-widget/v1/?ll={quote(lng)}%2C{quote(lat)}&z={quote(zoom)}&mode=search&text={map_query}&pt={quote(lng)}%2C{quote(lat)}%2Cpm2goldm"
     description_markup = f'<p style="color:{escape(description_color)}">{cms_text(description)}</p>' if description_is_visible and description else ""
     address_markup = f'<ul class="contact-list"><li><span>Адрес</span><strong>{cms_text(address)}</strong></li></ul>' if address_is_visible and address else ""
     contacts_bg_style = section_background_style(site_content, "contacts")
@@ -1247,6 +1184,8 @@ def contacts_page(content: dict[str, Any] | None = None) -> str:
     .contact-list span {{ color:rgba(246,241,227,.58); font-size:var(--stamm-label-font-size,13px); text-transform:uppercase; letter-spacing:.08em; }}
     .contact-list a, .contact-list strong {{ color:var(--foam); text-decoration:none; font-size:var(--stamm-contact-text-font-size,18px); font-weight:500; white-space:pre-line; }}
     .map-card {{ width:min(100%, var(--contacts-map-width)); overflow:hidden; padding:0; display:block; line-height:0; align-self:start; justify-self:center; }}
+    .map-external-link {{ display:block; padding:24px; line-height:1.4; }}
+    .map-card iframe:not([hidden]) + .map-external-link {{ display:none; }}
     .map-card iframe {{ width:100%; height:var(--contacts-map-height); min-height:180px; max-height:420px; border:0; filter:saturate(.92); display:block; vertical-align:top; }}
     @media (max-width:880px) {{ .contacts-page {{ padding:128px 18px 46px; background-size:cover, cover; background-position:center, center; background-attachment:scroll, fixed; }} .contacts-hero {{ gap:20px; }} .contacts-info-card {{ justify-self:stretch; }} .contacts-card {{ border-radius:20px; padding:20px; }} .contacts-card p {{ font-size:15px; }} .contact-list {{ margin-top:16px; gap:8px; }} .contact-list li {{ padding:10px 0; }} .contact-list a, .contact-list strong {{ font-size:15px; }} .map-card {{ width:100%; justify-self:stretch; padding:0; }} .map-card iframe {{ min-height:220px; max-height:320px; }} }}
   </style>
@@ -1262,12 +1201,13 @@ def contacts_page(content: dict[str, Any] | None = None) -> str:
         <ul class="contact-list">{phone_cards}</ul>
       </div>
       <div class="contacts-card map-card" style="--contacts-map-height:{map_height}; --contacts-map-width:{map_width}">
-        <iframe title="Яндекс.Карта: {escape(title)}" src="{map_src}" loading="lazy" allowfullscreen></iframe>
+        <iframe title="Яндекс.Карта: {escape(title)}" data-consent-map="{escape(map_src)}" loading="lazy" allowfullscreen hidden></iframe>
+        <a class="map-external-link" href="{escape(map_src)}" target="_blank" rel="noopener noreferrer">Открыть Яндекс Карту</a>
         <div class="map-compact-badge"><strong>{escape(title)}</strong><span>★ оценка на Яндекс Картах</span></div>
       </div>
     </section>
   </main>
-{public_page_end(site_content)}"""
+{public_page_end(site_content, page_key="contacts", path="/contacts")}"""
 
 def beer_page(content: dict[str, Any] | None = None) -> str:
     site_content = public_content_or_defaults(content)
@@ -1413,7 +1353,7 @@ def beer_page(content: dict[str, Any] | None = None) -> str:
       document.addEventListener('keydown', function (event) {{ if (event.key === 'Escape') close(); }});
     }})();
   </script>
-{public_page_end(site_content)}"""
+{public_page_end(site_content, page_key="beer", path="/beer")}"""
 
 def gallery_page(content: dict[str, Any] | None = None) -> str:
     site_content = public_content_or_defaults(content)
@@ -1540,7 +1480,7 @@ def gallery_page(content: dict[str, Any] | None = None) -> str:
       document.addEventListener('keydown', (event) => {{ if (event.key === 'Escape') close(); }});
     }})();
   </script>
-{public_page_end(site_content)}"""
+{public_page_end(site_content, page_key="gallery", path="/gallery")}"""
 
 def public_placeholder_page(title: str, active: str, content: dict[str, Any] | None = None) -> str:
     site_content = public_content_or_defaults(content)
@@ -1562,7 +1502,7 @@ def public_placeholder_page(title: str, active: str, content: dict[str, Any] | N
 <body>
 {public_nav(active, site_content)}
   <main class="placeholder" style="--menu-offset:{menu_offset_px(site_content, active)};--menu-mobile-offset:{menu_mobile_offset_px(site_content, active)};{placeholder_bg_style}"><section class="placeholder__card"><h1>{title}</h1><p>Раздел будет собираться после ядра B2B-магазина и админки.</p></section></main>
-{public_page_end(site_content)}"""
+{public_page_end(site_content, page_key=active, path="/" + active)}"""
 
 
 def business_guest_page(content: dict[str, Any] | None = None) -> str:

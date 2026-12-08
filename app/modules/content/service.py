@@ -61,7 +61,23 @@ BUSINESS_DEFAULTS = {
     "business_guest_font_weight": "600",
 }
 
+CONSENT_DEFAULTS = {
+    "site_cookie_notice_enabled": "1",
+    "site_cookie_notice_text": (
+        "Мы используем необходимые файлы cookie для работы сайта. С вашего согласия мы также используем "
+        "аналитические cookie Яндекс Метрики, чтобы улучшать сайт. Вы можете отказаться от аналитических "
+        "cookie или изменить свой выбор в любое время."
+    ),
+    "site_cookie_accept_label": "Принять все",
+    "site_cookie_reject_label": "Только необходимые",
+    "site_cookie_policy_path": "/cookies",
+    "site_cookie_consent_version": "2",
+    "site_yandex_metrika_enabled": "1",
+    "site_yandex_webvisor_enabled": "0",
+}
+
 SITE_DEFAULTS = {
+    **CONSENT_DEFAULTS,
     "site_public_base_url": "https://stammbeer.ru",
     "site_title": "Stamm Brewing",
     "site_description": "Stamm Brewing — независимая крафтовая пивоварня, пиво, партнёры и контакты.",
@@ -317,7 +333,7 @@ def get_public_site_content(conn: sqlite3.Connection, include_hidden: bool = Fal
         "footer": footer,
         "footer_links": links,
         "cookie_policy_href": next(
-            (entry["path"] for entry in pages if entry["path"] == "/cookies" and entry["is_published"]),
+            (entry["path"] for entry in pages if entry["path"] == settings.get("site_cookie_policy_path", "/cookies") and entry["is_published"]),
             None,
         ),
         "home": {**HOME_DEFAULTS, **settings},
@@ -403,7 +419,9 @@ def save_public_content(conn: sqlite3.Connection, data: dict[str, Any]) -> None:
     for key in SITE_DEFAULTS:
         if key in data:
             value = str(data.get(key) or SITE_DEFAULTS[key])
-            if key == "maintenance_enabled":
+            if key == "site_yandex_metrika_id":
+                value = str(data.get(key) or "").strip()
+            elif key == "maintenance_enabled":
                 value = "1" if value.strip().lower() not in {"0", "false", "off", "no"} else "0"
             conn.execute(
                 """

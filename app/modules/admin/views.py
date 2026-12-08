@@ -28,6 +28,7 @@ def page(title: str, body: str, user_email: str | None = None) -> str:
 <html lang="ru">
 <head>
   <meta charset="utf-8">
+  <meta name="referrer" content="no-referrer">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{escape(title)} · Stamm Brewing</title>
   <style>
@@ -1040,8 +1041,6 @@ def content_management_page(user_email: str, content: dict[str, object], result:
               <label>Публичный адрес сайта<input name="site_public_base_url" value="{escape(site_public_base_url)}" placeholder="https://stammbeer.ru"></label>
               <label>Базовый title<input name="site_title" value="{escape(site_title)}"></label>
               <label>Базовое description<textarea name="site_description" rows="3">{escape(site_description)}</textarea></label>
-              <label>Yandex Metrika ID<input name="site_yandex_metrika_id" value="{escape(site_yandex_metrika_id)}" inputmode="numeric" placeholder="110732851"></label>
-              <p class="muted">Если ID задан, счётчик Метрики подключается на всех публичных страницах через общий head. Если поле пустое — счётчик не выводится.</p>
               <label>Favicon</label>
               <p class="muted">Favicon будет доступен из корня сайта как /favicon.ico. Рекомендуемый размер — 120×120 px, лучше использовать квадратное изображение.</p>
               {f"<p><img src='{escape(site_favicon_url)}' alt='Favicon' style='width:48px; height:48px; object-fit:contain; border-radius:8px;'></p>" if site_favicon_url else "<p class='muted'>Favicon ещё не загружен.</p>"}
@@ -1055,6 +1054,24 @@ def content_management_page(user_email: str, content: dict[str, object], result:
               {f"<p><img src='{escape(mobile_menu_icon_url)}' alt='Mobile menu icon' style='width:42px; height:42px; object-fit:contain; border-radius:10px;'></p>" if mobile_menu_icon_url else "<p class='muted'>Если не загружена, используется стандартный hamburger.</p>"}
               <input type="hidden" name="mobile_menu_icon_url" value="{escape(mobile_menu_icon_url)}">
               <input name="mobile_menu_icon_file" type="file" accept="image/*">
+            </div>
+            <div class="card">
+              <h3>Cookie и Яндекс Метрика</h3>
+              <input type="hidden" name="site_cookie_notice_enabled" value="0">
+              <label><input type="checkbox" name="site_cookie_notice_enabled" value="1"{" checked" if site.get("site_cookie_notice_enabled") == "1" else ""}> Показывать cookie-banner</label>
+              <label>Текст уведомления<textarea name="site_cookie_notice_text" rows="3">{escape(str(site.get("site_cookie_notice_text") or ""))}</textarea></label>
+              <div class="grid">
+                <label>Кнопка принятия<input name="site_cookie_accept_label" value="{escape(str(site.get("site_cookie_accept_label") or ""))}"></label>
+                <label>Кнопка отказа<input name="site_cookie_reject_label" value="{escape(str(site.get("site_cookie_reject_label") or ""))}"></label>
+                <label>Путь страницы политики<input name="site_cookie_policy_path" value="{escape(str(site.get("site_cookie_policy_path") or ""))}" placeholder="/cookies"></label>
+                <label>Версия согласия<input name="site_cookie_consent_version" value="{escape(str(site.get("site_cookie_consent_version") or ""))}" maxlength="32" pattern="[A-Za-z0-9._\\-]+"></label>
+              </div>
+              <p class="muted">Ссылка показывается после публикации страницы в CMS. Смена версии запрашивает выбор заново.</p>
+              <input type="hidden" name="site_yandex_metrika_enabled" value="0">
+              <label><input type="checkbox" name="site_yandex_metrika_enabled" value="1"{" checked" if site.get("site_yandex_metrika_enabled") == "1" else ""}> Включить Яндекс Метрику</label>
+              <label>ID счётчика<input name="site_yandex_metrika_id" value="{escape(site_yandex_metrika_id)}" inputmode="numeric" pattern="[0-9]+"></label>
+              <input type="hidden" name="site_yandex_webvisor_enabled" value="0">
+              <label><input type="checkbox" name="site_yandex_webvisor_enabled" value="1"{" checked" if site.get("site_yandex_webvisor_enabled") == "1" else ""}> Включить Вебвизор</label>
             </div>
             <div class="card">
               <h3>Окно 18+</h3>

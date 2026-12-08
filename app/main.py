@@ -347,6 +347,10 @@ class StammApp:
                     else:
                         self.send_html(page("404", "<main class='login'><div class='card'>Favicon не найден.</div></main>"), HTTPStatus.NOT_FOUND)
                     return
+                if path == "/static/cookie-consent.js":
+                    script = Path(__file__).resolve().parent / "static" / "cookie-consent.js"
+                    self.send_bytes(script.read_bytes(), "text/javascript; charset=utf-8", headers={"Cache-Control": "no-cache"})
+                    return
                 if path.startswith(("/media/", "/static/fonts/")):
                     if path.startswith("/media/"):
                         asset_root = Path("var/media").resolve()
