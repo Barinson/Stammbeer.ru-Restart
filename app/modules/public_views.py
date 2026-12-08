@@ -205,8 +205,8 @@ BASE_CSS = """
     }
     .cookie-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
     .cookie-notice.cookie-preferences { width:92vw; max-width:1440px; padding:16px 20px; gap:8px; }
-    .cookie-preferences-head { position:relative; padding-inline-end:40px; }
-    .cookie-preferences-head h2 { font-size:18px; line-height:1.2; margin:0 0 4px; }
+    .cookie-preferences-head { position:relative; }
+    .cookie-preferences-head h2 { font-size:18px; line-height:1.2; margin:0 40px 4px 0; }
     .cookie-preferences .cookie-close {
       position:absolute; top:0; right:0; width:28px; min-height:28px; padding:0;
       font-size:19px; line-height:1; background:transparent; color:var(--golden-malt);
@@ -234,7 +234,8 @@ BASE_CSS = """
     .cookie-settings-fallback { padding:8px min(6vw,72px); font-size:.875rem; }
     .cookie-notice :is(button, input, a):focus-visible { outline:2px solid var(--foam); outline-offset:2px; }
     @media (max-width:800px) {
-      .cookie-notice.cookie-preferences { width:auto; padding:12px 14px; }
+      .cookie-notice.cookie-preferences { width:auto; padding:12px 14px; font-size:13px; line-height:1.38; }
+      .cookie-categories h3, .cookie-toggle { font-size:14px; }
       .cookie-categories { grid-template-columns:minmax(0,1fr); gap:8px; }
       .cookie-categories > div:first-child { padding-inline-end:0; }
       .cookie-categories > div + div { border-inline-start:0; padding-inline-start:0; }
