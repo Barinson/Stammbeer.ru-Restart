@@ -373,11 +373,41 @@ class CookieConsentBrowserTest(unittest.TestCase):
         self.assert_clean(context, page)
         self.assertEqual(self.errors, [])
 
+    def test_settings_links_require_a_published_cms_page(self):
+        conn = self.app.conn
+        save_public_page(conn, {"path": "/web-analytics-consent", "title": "Согласие на веб-аналитику"})
+        context, page = self.tab()
+        self.navigate(page)
+        self.confirm_age(page)
+        self.open_settings(page)
+        panel = page.locator("#cookiePreferences")
+        expect(panel.locator('a[href="/cookies"]')).to_have_count(1)
+        expect(panel.locator('a[href="/privacy-policy"]')).to_have_count(1)
+        expect(panel.locator('a[href="/web-analytics-consent"]')).to_have_count(0)
+        expect(panel.get_by_text("Разрешая аналитические cookie", exact=False)).to_be_visible()
+        expect(panel.locator("#cookieAnalytics")).not_to_be_checked()
+        panel.locator("#cookieAnalytics").check()
+        panel.get_by_role("button", name="Закрыть настройки").click()
+        expect(panel).to_be_hidden()
+        self.assertIsNone(page.evaluate(f"localStorage.getItem('{KEY}')"))
+        self.assertFalse(self.metrika())
+        self.assert_clean(context, page)
+        self.open_settings(page)
+        expect(panel.locator("#cookieAnalytics")).not_to_be_checked()
+
+        entry = next(entry for entry in public_pages(conn, True) if entry["path"] == "/web-analytics-consent")
+        save_public_page(conn, {"id": entry["id"], "title": entry["title"], "is_published": "1"})
+        self.navigate(page)
+        self.open_settings(page)
+        expect(panel.get_by_role("link", name="согласие на обработку персональных данных для веб-аналитики")).to_have_attribute("href", "/web-analytics-consent")
+
     def test_mobile_controls_and_optional_screenshots(self):
         directory = os.getenv("STAMM_CONSENT_SCREENSHOTS")
-        for width in (320, 375, 390, 1440):
-            with self.subTest(width=width):
-                _, page = self.tab(viewport={"width": width, "height": 844})
+        sizes = [(1920, 1080), (1440, 900), (1280, 800), (1024, 768),
+                 (768, 900), (390, 844), (375, 812), (320, 640)]
+        for width, height in sizes:
+            with self.subTest(width=width, height=height):
+                _, page = self.tab(viewport={"width": width, "height": height})
                 self.navigate(page, "/visit")
                 self.confirm_age(page)
                 notice = page.locator("#cookieNotice")
@@ -391,7 +421,15 @@ class CookieConsentBrowserTest(unittest.TestCase):
                 panel = page.locator("#cookiePreferences")
                 self.assertTrue(panel.evaluate("(el) => el.scrollWidth <= el.clientWidth"))
                 for button in panel.get_by_role("button").all():
+                    button.scroll_into_view_if_needed()
                     expect(button).to_be_in_viewport()
+                columns = panel.locator(".cookie-categories > div").all()
+                first, second = [column.bounding_box() for column in columns]
+                if width > 800:
+                    self.assertAlmostEqual(first["y"], second["y"], delta=1)
+                    self.assertGreater(second["x"], first["x"])
+                else:
+                    self.assertGreater(second["y"], first["y"])
                 if directory and size:
                     page.screenshot(path=Path(directory) / f"cookie-settings-{size}.png")
                 page.keyboard.press("Escape")

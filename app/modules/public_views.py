@@ -170,54 +170,79 @@ BASE_CSS = """
     .cookie-notice {
       position:fixed;
       z-index:40;
-      inset-inline:12px;
-      bottom:calc(12px + env(safe-area-inset-bottom, 0px) + var(--cookie-footer-offset, 0px));
+      inset-inline:max(12px, env(safe-area-inset-left, 0px)) max(12px, env(safe-area-inset-right, 0px));
+      bottom:calc(16px + env(safe-area-inset-bottom, 0px) + var(--cookie-footer-offset, 0px));
       max-width:680px;
-      max-height:60dvh;
+      max-height:min(75dvh, calc(100dvh - 32px - env(safe-area-inset-bottom, 0px)));
       margin-inline:auto;
-      padding:14px 18px;
+      padding:14px 16px;
       overflow:auto;
-      align-items:stretch;
-      flex-direction:column;
-      gap:12px;
+      gap:10px;
       background:var(--deep-hop);
       color:var(--foam);
-      border:1px solid rgba(199,177,102,.42);
-      border-radius:20px;
-      box-shadow:0 14px 34px rgba(0,0,0,.24);
-      font-size:var(--stamm-body-font-size,16px);
+      border:1px solid rgba(199,177,102,.36);
+      border-radius:12px;
+      box-shadow:0 6px 20px rgba(0,0,0,.18);
+      font-size:14px;
       line-height:1.4;
-      transition:opacity .2s ease, visibility .2s;
     }
-    .cookie-notice:not([hidden]) { display:flex; }
+    .cookie-notice:not([hidden]) { display:grid; }
     body.age-gate-pending .cookie-notice, body.mobile-nav-open .cookie-notice { display:none; }
     .cookie-notice p { margin:0; overflow-wrap:anywhere; }
+    .cookie-notice a { font-size:13px; text-underline-offset:2px; }
     .cookie-notice button {
-      flex:none;
-      min-height:44px;
-      padding:10px 20px;
+      min-height:38px;
+      padding:6px 12px;
       border:0;
-      border-radius:999px;
+      border-radius:8px;
       background:var(--golden-malt);
       color:var(--ink);
       font:inherit;
-      font-weight:900;
+      font-size:13px;
+      font-weight:700;
+      overflow-wrap:anywhere;
       cursor:pointer;
     }
-    .cookie-actions { display:flex; flex-wrap:wrap; gap:8px; }
-    .cookie-actions > button { flex:1 1 auto; min-width:0; overflow-wrap:anywhere; }
-    .cookie-notice a { display:inline-block; margin-top:4px; }
-    .cookie-preferences-main { position:relative; }
-    .cookie-preferences-main h2 { font-size:1.15em; margin:0 40px 10px 0; }
-    .cookie-preferences-main .cookie-close { position:absolute; top:-5px; right:0; min-height:36px; width:36px; padding:0; }
-    .cookie-toggle { display:flex; align-items:center; gap:8px; margin:10px 0 0; cursor:pointer; }
-    .cookie-toggle input { width:18px; height:18px; accent-color:var(--golden-malt); }
+    .cookie-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+    .cookie-notice.cookie-preferences { width:92vw; max-width:1440px; padding:16px 20px; gap:8px; }
+    .cookie-preferences-head { position:relative; padding-inline-end:40px; }
+    .cookie-preferences-head h2 { font-size:18px; line-height:1.2; margin:0 0 4px; }
+    .cookie-preferences .cookie-close {
+      position:absolute; top:0; right:0; width:28px; min-height:28px; padding:0;
+      font-size:19px; line-height:1; background:transparent; color:var(--golden-malt);
+    }
+    .cookie-preferences .cookie-close:hover { background:rgba(199,177,102,.15); }
+    .cookie-categories {
+      display:grid; grid-template-columns:repeat(2,minmax(0,1fr));
+      border-block:1px solid rgba(199,177,102,.24); padding-block:7px;
+    }
+    .cookie-categories > div + div { border-inline-start:1px solid rgba(199,177,102,.24); padding-inline-start:16px; }
+    .cookie-categories > div:first-child { padding-inline-end:16px; }
+    .cookie-categories h3, .cookie-toggle { font-size:15px; line-height:1.3; font-weight:700; margin:0 0 3px; }
+    .cookie-categories h3 span { color:var(--golden-malt); font-weight:500; }
+    .cookie-toggle { display:flex; align-items:center; gap:7px; cursor:pointer; }
+    .cookie-toggle input { flex:none; margin:0; width:16px; height:16px; accent-color:var(--golden-malt); }
+    .cookie-preferences .cookie-note { font-size:12px; color:rgba(246,241,227,.84); }
+    .cookie-categories .cookie-note { margin-top:4px; }
+    .cookie-note a { font-size:inherit; }
+    .cookie-legal { display:flex; flex-wrap:wrap; gap:4px 20px; overflow-wrap:anywhere; }
+    .cookie-preferences .cookie-actions { width:100%; max-width:620px; grid-template-columns:repeat(3,minmax(0,1fr)); }
+    .cookie-preferences-foot { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 20px; }
+    .cookie-preferences-foot .cookie-note { margin-inline-start:auto; }
     .cookie-settings-link { font:inherit; color:inherit; text-align:left; text-decoration:underline;
       border:0; background:none; padding:0; cursor:pointer; }
     .cookie-settings-fallback { padding:8px min(6vw,72px); font-size:.875rem; }
-    .cookie-notice button:focus-visible { outline:2px solid var(--foam); outline-offset:3px; }
-    @media (prefers-reduced-motion:reduce) {
-      .cookie-notice { transition:none; }
+    .cookie-notice :is(button, input, a):focus-visible { outline:2px solid var(--foam); outline-offset:2px; }
+    @media (max-width:800px) {
+      .cookie-notice.cookie-preferences { width:auto; padding:12px 14px; }
+      .cookie-categories { grid-template-columns:minmax(0,1fr); gap:8px; }
+      .cookie-categories > div:first-child { padding-inline-end:0; }
+      .cookie-categories > div + div { border-inline-start:0; padding-inline-start:0; }
+      .cookie-preferences .cookie-close { width:36px; min-height:36px; }
+      .cookie-preferences .cookie-actions { grid-template-columns:repeat(2,minmax(0,1fr)); }
+      .cookie-preferences .cookie-actions > :first-child { grid-column:1 / -1; }
+      .cookie-notice .cookie-actions > button { min-height:44px; }
+      .cookie-preferences-foot .cookie-note { margin-inline-start:0; }
     }
     @media (max-width:920px) {
       :root { --mobile-menu-offset:112px; --stamm-nav-font-size:12px; --stamm-body-font-size:15px; --stamm-lead-font-size:16px; --stamm-page-title-font-size:34px; --stamm-section-title-font-size:24px; }
@@ -243,8 +268,7 @@ BASE_CSS = """
       .age-gate__card h2 { font-size:clamp(30px,12vw,42px); }
       .age-gate__card p { font-size:15px; }
       .age-gate__card button { padding:11px 16px; font-size:14px; }
-      .cookie-notice { gap:10px; padding:12px 14px; }
-      .cookie-actions > button { padding:8px 12px; font-size:.875rem; }
+      .cookie-notice { bottom:calc(12px + env(safe-area-inset-bottom, 0px) + var(--cookie-footer-offset, 0px)); }
     }
 """
 
@@ -263,6 +287,8 @@ def public_content_or_defaults(content: dict[str, Any] | None = None) -> dict[st
         "footer": (content or {}).get("footer") or {},
         "footer_links": (content or {}).get("footer_links") or [],
         "cookie_policy_href": (content or {}).get("cookie_policy_href"),
+        "cookie_privacy_href": (content or {}).get("cookie_privacy_href"),
+        "cookie_analytics_consent_href": (content or {}).get("cookie_analytics_consent_href"),
         "actions": (content or {}).get("actions") or ACTION_DEFAULTS,
     }
 

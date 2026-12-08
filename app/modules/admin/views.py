@@ -1063,10 +1063,12 @@ def content_management_page(user_email: str, content: dict[str, object], result:
               <div class="grid">
                 <label>Кнопка принятия<input name="site_cookie_accept_label" value="{escape(str(site.get("site_cookie_accept_label") or ""))}"></label>
                 <label>Кнопка отказа<input name="site_cookie_reject_label" value="{escape(str(site.get("site_cookie_reject_label") or ""))}"></label>
-                <label>Путь страницы политики<input name="site_cookie_policy_path" value="{escape(str(site.get("site_cookie_policy_path") or ""))}" placeholder="/cookies"></label>
+                <label>Путь политики использования cookie<input name="site_cookie_policy_path" value="{escape(str(site.get("site_cookie_policy_path") or ""))}" placeholder="/cookies"></label>
+                <label>Путь политики обработки персональных данных<input name="site_cookie_privacy_path" value="{escape(str(site.get("site_cookie_privacy_path") or ""))}" placeholder="/privacy-policy"></label>
+                <label>Путь согласия на веб-аналитику<input name="site_cookie_analytics_consent_path" value="{escape(str(site.get("site_cookie_analytics_consent_path") or ""))}" placeholder="/web-analytics-consent"></label>
                 <label>Версия согласия<input name="site_cookie_consent_version" value="{escape(str(site.get("site_cookie_consent_version") or ""))}" maxlength="32" pattern="[A-Za-z0-9._\\-]+"></label>
               </div>
-              <p class="muted">Ссылка показывается после публикации страницы в CMS. Смена версии запрашивает выбор заново.</p>
+              <p class="muted">Ссылки появляются после публикации соответствующих страниц в CMS. Смена версии запрашивает выбор заново.</p>
               <input type="hidden" name="site_yandex_metrika_enabled" value="0">
               <label><input type="checkbox" name="site_yandex_metrika_enabled" value="1"{" checked" if site.get("site_yandex_metrika_enabled") == "1" else ""}> Включить Яндекс Метрику</label>
               <label>ID счётчика<input name="site_yandex_metrika_id" value="{escape(site_yandex_metrika_id)}" inputmode="numeric" pattern="[0-9]+"></label>
