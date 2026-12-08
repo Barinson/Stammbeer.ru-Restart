@@ -71,6 +71,8 @@ CONSENT_DEFAULTS = {
     "site_cookie_accept_label": "Принять все",
     "site_cookie_reject_label": "Только необходимые",
     "site_cookie_policy_path": "/cookies",
+    "site_cookie_privacy_path": "/privacy-policy",
+    "site_cookie_analytics_consent_path": "/web-analytics-consent",
     "site_cookie_consent_version": "2",
     "site_yandex_metrika_enabled": "1",
     "site_yandex_webvisor_enabled": "0",
@@ -328,14 +330,14 @@ def get_public_site_content(conn: sqlite3.Connection, include_hidden: bool = Fal
             for entry in pages if entry["show_in_menu"]
         )
         links = visible_footer_links(links, pages, settings.get("site_public_base_url") or SITE_DEFAULTS["site_public_base_url"])
+    published_paths = {entry["path"]: entry["path"] for entry in pages if entry["is_published"]}
     return {
         "pages": pages,
         "footer": footer,
         "footer_links": links,
-        "cookie_policy_href": next(
-            (entry["path"] for entry in pages if entry["path"] == settings.get("site_cookie_policy_path", "/cookies") and entry["is_published"]),
-            None,
-        ),
+        "cookie_policy_href": published_paths.get(settings.get("site_cookie_policy_path", CONSENT_DEFAULTS["site_cookie_policy_path"])),
+        "cookie_privacy_href": published_paths.get(settings.get("site_cookie_privacy_path", CONSENT_DEFAULTS["site_cookie_privacy_path"])),
+        "cookie_analytics_consent_href": published_paths.get(settings.get("site_cookie_analytics_consent_path", CONSENT_DEFAULTS["site_cookie_analytics_consent_path"])),
         "home": {**HOME_DEFAULTS, **settings},
         "contacts": contacts,
         "typography": {**TYPOGRAPHY_DEFAULTS, **settings},
