@@ -1,6 +1,7 @@
 from datetime import datetime
 from html import escape
 
+from app.modules.content.consent_view import COOKIE_SETTINGS_BUTTON
 from app.timezone import MOSCOW_TZ
 
 FOOTER_CSS = """
@@ -32,7 +33,7 @@ def public_footer(content: dict) -> str:
         if value := settings.get(key):
             details.append(f'<div class="site-footer__text">{label}{escape(value)}</div>')
 
-    information = []
+    information = [COOKIE_SETTINGS_BUTTON]
     contacts = []
     for key, scheme in (("email", "mailto"), ("phone", "tel")):
         if value := settings.get(key):

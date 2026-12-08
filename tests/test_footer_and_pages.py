@@ -115,7 +115,7 @@ class FooterAndPagesTest(unittest.TestCase):
         html = self.request("/")[1]
         notice = html.split('id="cookieNotice"', 1)[1].split("</section>", 1)[0]
         self.assertIn('href="/cookies"', notice)
-        self.assertEqual(html.count('href="/cookies"'), 2)
+        self.assertEqual(html.count('href="/cookies"'), 3)
         self.post("/admin/pages", id=cookie["id"], title=cookie["title"])
         self.assertIsNone(get_public_site_content(self.app.conn)["cookie_policy_href"])
         self.assertEqual(self.request("/cookies")[0], 404)
