@@ -33,7 +33,11 @@ window.ym = (id, method, ...options) => {
     for (const name of ["_ym_d", "_ym_isad", "_ym_uid", "_ym_visorc"]) {
       document.cookie = name + "=demo; Path=/";
     }
-    try { localStorage.setItem("_ym110732851_lsid", "demo"); } catch {}
+    try {
+      localStorage.setItem("_ym110732851_lsid", "demo");
+      localStorage.setItem("_ym110732851:0_reqNum", "1");
+    } catch {}
+    sessionStorage.setItem("_ym110732851:0_reqNum", "1");
     sessionStorage.setItem("_ym_retryReqs", "demo");
   }
   if (method === "hit") {
@@ -83,6 +87,7 @@ class CookieConsentBrowserTest(unittest.TestCase):
         save_public_content(self.app.conn, {
             "site_cookie_notice_enabled": "1", "site_cookie_consent_version": "2",
             "site_yandex_metrika_enabled": "1", "site_yandex_webvisor_enabled": "0",
+            "site_cookie_consent_days": "180",
         })
         self.requests = []
         self.errors = []
@@ -240,7 +245,8 @@ class CookieConsentBrowserTest(unittest.TestCase):
     def test_stored_grant_still_requires_age_and_current_version(self):
         _, page = self.tab()
         page.add_init_script(f"""localStorage.setItem('{KEY}', JSON.stringify({{
-          version: '2', analytics: true, updatedAt: new Date().toISOString()
+          version: '2', analytics: true, updatedAt: new Date().toISOString(),
+          consentId: '44fa664f-ac86-44d1-80f3-0cc388a98c19', eventId: 'f632efea-65df-4718-b79f-c64f8ab411df'
         }}));""")
         self.navigate(page)
         self.assertFalse(self.metrika())
@@ -285,6 +291,96 @@ class CookieConsentBrowserTest(unittest.TestCase):
         self.assertEqual(self.count_tags(), 1)
         self.assertTrue(page.evaluate(f"JSON.parse(sessionStorage.getItem('{KEY}')).analytics"))
         self.assertEqual(self.errors, [])
+
+    def test_journal_history_and_no_analytics_recreation_after_revoke(self):
+        context, page = self.tab()
+        context.add_cookies([{"name": "mdd", "value": "do-not-classify-by-name", "url": self.base}])
+        self.navigate(page)
+        self.confirm_age(page)
+        page.evaluate("localStorage.setItem('shopping-preference', 'keep');")
+        self.accept(page)
+        grant = page.evaluate(f"JSON.parse(localStorage.getItem('{KEY}'))")
+        self.assertIs(grant["analytics"], True)
+        self.assertEqual(page.evaluate("localStorage.getItem('_ym110732851:0_reqNum')"), "1")
+        self.assertEqual(page.evaluate("sessionStorage.getItem('_ym110732851:0_reqNum')"), "1")
+        self.open_settings(page)
+        page.locator("#cookieAnalytics").uncheck()
+        with page.expect_navigation(wait_until="load"):
+            page.locator('#cookiePreferences [data-consent="save"]').click()
+        page.wait_for_function("() => !Object.keys(localStorage).some(key => key.startsWith('stamm_cookie_consent_pending:'))")
+        refusal = page.evaluate(f"JSON.parse(localStorage.getItem('{KEY}'))")
+        self.assertIs(refusal["analytics"], False)
+        self.assertEqual(refusal["consentId"], grant["consentId"])
+        self.assert_clean(context, page)
+        wait_ms = int(os.getenv("STAMM_CONSENT_REVOKE_WAIT_MS", "0"))
+        if wait_ms:
+            page.wait_for_timeout(wait_ms)
+        self.assert_clean(context, page)
+        self.navigate(page)
+        self.assertEqual(self.count_tags(), 1)
+        self.assertEqual(page.evaluate("localStorage.getItem('shopping-preference')"), "keep")
+        self.assertEqual(page.evaluate(f"sessionStorage.getItem('{AGE}')"), "yes")
+        self.assertTrue(any(c["name"] == "mdd" for c in context.cookies()))
+
+        context.add_cookies([{"name": CUSTOMER_SESSION_COOKIE, "value": self.customer_session, "url": self.base}])
+        self.assertEqual(self.navigate(page, "/account").status, 200)
+        expect(page.get_by_text("customer@example.test", exact=False).first).to_be_visible()
+        self.assertEqual(self.navigate(page, "/beer").status, 200)
+        self.assertEqual(self.count_tags(), 1)
+        self.open_settings(page)
+        page.locator("#cookieAnalytics").check()
+        page.locator('#cookiePreferences [data-consent="save"]').click()
+        page.wait_for_function("() => (window.metrikaCalls || []).some(call => call[1] === 'hit')")
+        history = self.app.conn.execute(
+            "SELECT event_type, analytics, version FROM cookie_consent_events WHERE consent_id = ? ORDER BY rowid",
+            (grant["consentId"],),
+        ).fetchall()
+        self.assertEqual([tuple(row) for row in history], [("grant", 1, "2"), ("revoke", 0, "2"), ("change", 1, "2")])
+        self.assertEqual(self.errors, [])
+
+    def test_expired_consent_cleans_identifiers_and_requests_new_choice(self):
+        save_public_content(self.app.conn, {"site_cookie_consent_days": "1"})
+        context, page = self.tab()
+        self.navigate(page)
+        self.confirm_age(page)
+        self.accept(page)
+        page.evaluate("""() => {
+            const record = JSON.parse(localStorage.getItem('stamm_cookie_consent'));
+            record.updatedAt = new Date(Date.now() - 86401000).toISOString();
+            localStorage.setItem('stamm_cookie_consent', JSON.stringify(record));
+        }""")
+        self.navigate(page, "/beer")
+        expect(page.locator("#cookieNotice")).to_be_visible()
+        self.assert_clean(context, page)
+        self.assertEqual(self.count_tags(), 1)
+        self.assertEqual(self.errors, [])
+
+    def test_backend_failure_blocks_grant_but_does_not_prevent_revocation(self):
+        context, page = self.tab()
+        self.navigate(page)
+        self.confirm_age(page)
+        endpoint = "**/api/public/cookie-consent"
+        outage = lambda route: route.fulfill(status=503, body="Unavailable")
+        page.route(endpoint, outage)
+        page.locator('#cookieNotice [data-consent="accept"]').click()
+        expect(page.locator("#cookieConsentError")).to_be_visible()
+        self.assertFalse(self.metrika())
+        page.unroute(endpoint, outage)
+        self.accept(page)
+
+        page.route(endpoint, outage)
+        self.open_settings(page)
+        with page.expect_navigation(wait_until="load"):
+            page.locator('#cookiePreferences [data-consent="reject"]').click()
+        self.assert_clean(context, page)
+        self.assertEqual(self.count_tags(), 1)
+        denial = page.evaluate(f"JSON.parse(localStorage.getItem('{KEY}'))")
+        self.assertIs(denial["analytics"], False)
+        page.unroute(endpoint, outage)
+        with page.expect_response(lambda response: response.url.endswith("/api/public/cookie-consent") and response.ok):
+            self.navigate(page)
+        self.assertFalse(page.evaluate("Object.keys(localStorage).some(key => key.startsWith('stamm_cookie_consent_pending:'))"))
+        self.assertEqual(self.count_tags(), 1)
 
     def test_external_map_only_embeds_after_consent(self):
         _, page = self.tab()
@@ -340,6 +436,8 @@ class CookieConsentBrowserTest(unittest.TestCase):
         context.add_cookies([{"name": "_ym_d", "value": "legacy", "url": self.base}])
         context.add_init_script("if (!sessionStorage.getItem('seeded')) { "
                                 "localStorage.setItem('_ym110732851_lsid', 'legacy'); "
+                                "localStorage.setItem('_ym110732851:0_reqNum', '1'); "
+                                "sessionStorage.setItem('_ym110732851:0_reqNum', '1'); "
                                 "sessionStorage.setItem('seeded', '1'); }")
         self.navigate(page)
         self.confirm_age(page)

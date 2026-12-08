@@ -5,6 +5,7 @@ import re
 import sqlite3
 from typing import Any
 
+from app.modules.content.consent_journal import DEFAULT_CONSENT_DAYS, DEFAULT_CONSENT_VERSION
 from app.modules.content.footer import footer_links, footer_settings, public_pages, visible_footer_links
 
 HOME_DEFAULTS = {
@@ -73,7 +74,8 @@ CONSENT_DEFAULTS = {
     "site_cookie_policy_path": "/cookies",
     "site_cookie_privacy_path": "/privacy-policy",
     "site_cookie_analytics_consent_path": "/web-analytics-consent",
-    "site_cookie_consent_version": "2",
+    "site_cookie_consent_version": DEFAULT_CONSENT_VERSION,
+    "site_cookie_consent_days": str(DEFAULT_CONSENT_DAYS),
     "site_yandex_metrika_enabled": "1",
     "site_yandex_webvisor_enabled": "0",
 }

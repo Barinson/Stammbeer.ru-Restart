@@ -3,6 +3,7 @@ from html import escape
 from pathlib import Path
 import re
 
+from app.modules.content.consent_journal import DEFAULT_CONSENT_DAYS, consent_version, positive_days
 from app.modules.content.service import CONSENT_DEFAULTS
 
 CONSENT_SCRIPT = Path(__file__).resolve().parents[2] / "static" / "cookie-consent.js"
@@ -30,9 +31,8 @@ def _legal_link(href: str | None, label: str) -> str:
 def cookie_consent_markup(content: dict, allowed_path: str, has_footer: bool) -> str:
     site = content.get("site") or {}
     settings = {**CONSENT_DEFAULTS, **site}
-    version = settings["site_cookie_consent_version"]
-    if not re.fullmatch(r"[a-zA-Z0-9._-]{1,32}", version):
-        version = CONSENT_DEFAULTS["site_cookie_consent_version"]
+    version = consent_version(settings["site_cookie_consent_version"])
+    days = positive_days(settings["site_cookie_consent_days"], DEFAULT_CONSENT_DAYS)
     counter = str(site.get("site_yandex_metrika_id", "")).strip()
     if not (allowed_path and settings["site_yandex_metrika_enabled"] == "1"
             and re.fullmatch(r"[1-9][0-9]{0,14}", counter)):
@@ -54,9 +54,10 @@ def cookie_consent_markup(content: dict, allowed_path: str, has_footer: bool) ->
     return f"""
   {fallback}
   <section class="cookie-notice" id="cookieNotice" aria-label="Использование cookie" hidden
-    data-version="{escape(version)}" data-counter="{counter}" data-page="{escape(allowed_path)}"
+    data-version="{escape(version)}" data-days="{days}" data-counter="{counter}" data-page="{escape(allowed_path)}"
     data-notice="{notice_enabled}" data-webvisor="{webvisor}">
     <div><p>{escape(settings["site_cookie_notice_text"])}</p>{policy_link}</div>
+    <p id="cookieConsentError" role="status" hidden>Не удалось сохранить разрешение на аналитику. Повторите попытку.</p>
     <div class="cookie-actions">
       <button type="button" data-consent="accept">{accept}</button>
       <button type="button" data-consent="reject">{reject}</button>
@@ -79,6 +80,7 @@ def cookie_consent_markup(content: dict, allowed_path: str, has_footer: bool) ->
         <p class="cookie-note">Разрешая аналитические cookie, вы даёте {consent_label}.</p>
       </div>
     </div>
+    <p id="cookiePreferencesError" class="cookie-note" role="status" hidden>Не удалось сохранить разрешение на аналитику. Повторите попытку.</p>
     <div class="cookie-actions">
       <button type="button" data-consent="save">Сохранить настройки</button>
       <button type="button" data-consent="accept">{accept}</button>

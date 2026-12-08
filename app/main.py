@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import closing
 import json
 import mimetypes
 import os
@@ -50,6 +51,7 @@ from app.modules.account.service import (
     set_customer_account_status,
     utc_now_iso,
 )
+from app.modules.content.consent_journal import CONSENT_EVENT_PATH, positive_days, prune_events, record_event
 from app.modules.content.footer import public_pages, save_footer, save_footer_link, save_public_page
 from app.modules.content.service import ensure_public_content_defaults, get_public_site_content, save_public_content
 from app.modules.email.service import (
@@ -160,6 +162,9 @@ class StammApp:
         run_migrations(self.conn)
         seed_core(self.conn, settings.admin_email, settings.admin_password)
         ensure_public_content_defaults(self.conn)
+        self.consent_retention_days = positive_days(os.getenv("COOKIE_CONSENT_LOG_RETENTION_DAYS", ""))
+        with self.conn:
+            prune_events(self.conn, self.consent_retention_days)
         self.auto_sync_thread = None
         if settings.env != "test":
             self.auto_sync_thread = start_auto_sync_worker(settings.sqlite_path, settings.admin_email, settings.admin_password)
@@ -169,7 +174,7 @@ class StammApp:
 
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
-                if app.settings.env != "test":
+                if app.settings.env != "test" and self.path.split("?", 1)[0] != CONSENT_EVENT_PATH:
                     super().log_message(format, *args)
 
             def send_html(self, html: str, status: HTTPStatus = HTTPStatus.OK, headers: dict[str, str] | None = None) -> None:
@@ -554,8 +559,36 @@ class StammApp:
                     return
                 self.send_html(page("404", "<main class='login'><div class='card'>Страница не найдена.</div></main>"), HTTPStatus.NOT_FOUND)
 
+            def record_cookie_consent(self) -> None:
+                scheme = self.headers.get("X-Forwarded-Proto", "http")
+                host = self.headers.get("Host")
+                origin = self.headers.get("Origin")
+                fetch_site = self.headers.get("Sec-Fetch-Site")
+                if (scheme not in {"http", "https"} or not host or origin != f"{scheme}://{host}"
+                        or fetch_site not in {None, "same-origin"}):
+                    self.send_json({"ok": False}, HTTPStatus.FORBIDDEN)
+                    return
+                size = self.headers.get("Content-Length", "")
+                if not re.fullmatch(r"[0-9]{1,4}", size) or not 1 <= int(size) <= 1024:
+                    self.send_json({"ok": False}, HTTPStatus.BAD_REQUEST)
+                    return
+                if self.headers.get_content_type() != "application/json":
+                    self.send_json({"ok": False}, HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
+                    return
+                data = self.read_json()
+                try:
+                    with closing(connect(app.settings.sqlite_path)) as conn:
+                        status = record_event(conn, data, app.consent_retention_days)
+                except sqlite3.Error:
+                    self.send_json({"ok": False}, HTTPStatus.SERVICE_UNAVAILABLE)
+                    return
+                self.send_json({"eventId": data["eventId"]} if status < 300 else {"ok": False}, HTTPStatus(status))
+
             def do_POST(self) -> None:  # noqa: N802
                 path = urllib.parse.urlparse(self.path).path
+                if path == CONSENT_EVENT_PATH:
+                    self.record_cookie_consent()
+                    return
                 if path == "/account/logout":
                     destroy_customer_session(app.conn, customer_session_from_cookie(self.headers.get("Cookie")))
                     self.redirect("/account/login", {"Set-Cookie": expired_customer_cookie_header()})
