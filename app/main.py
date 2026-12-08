@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import mimetypes
+import os
 import re
 import sqlite3
 import urllib.parse
@@ -153,6 +154,8 @@ def parse_form(body: bytes) -> dict[str, Any]:
 class StammApp:
     def __init__(self, settings: Settings):
         self.settings = settings
+        revision = os.getenv("STAMM_BUILD_REVISION", "")
+        self.build_revision = revision if re.fullmatch(r"[a-f0-9]{7,40}", revision) else ""
         self.conn = connect(settings.sqlite_path)
         run_migrations(self.conn)
         seed_core(self.conn, settings.admin_email, settings.admin_password)
@@ -173,6 +176,10 @@ class StammApp:
                 payload = html.encode("utf-8")
                 self.send_response(status)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
+                if app.build_revision:
+                    self.send_header("X-Stamm-Revision", app.build_revision)
+                if "Cache-Control" not in (headers or {}):
+                    self.send_header("Cache-Control", "no-cache")
                 self.send_header("Content-Length", str(len(payload)))
                 for key, value in (headers or {}).items():
                     self.send_header(key, value)

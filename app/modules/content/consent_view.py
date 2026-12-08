@@ -1,7 +1,12 @@
+from hashlib import sha256
 from html import escape
+from pathlib import Path
 import re
 
 from app.modules.content.service import CONSENT_DEFAULTS
+
+CONSENT_SCRIPT = Path(__file__).resolve().parents[2] / "static" / "cookie-consent.js"
+CONSENT_SCRIPT_VERSION = sha256(CONSENT_SCRIPT.read_bytes()).hexdigest()[:16]
 
 # Only pages with editorial content, without login, order or personal data forms.
 ANALYTICS_PAGES = {
@@ -61,4 +66,4 @@ def cookie_consent_markup(content: dict, allowed_path: str, has_footer: bool) ->
       <button type="button" data-consent="reject">{reject}</button>
     </div>
   </section>
-  <script defer src="/static/cookie-consent.js"></script>"""
+  <script defer src="/static/cookie-consent.js?v={CONSENT_SCRIPT_VERSION}"></script>"""

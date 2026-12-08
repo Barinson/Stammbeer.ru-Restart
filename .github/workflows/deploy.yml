@@ -5,9 +5,8 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: "Ветка или коммит для деплоя на сервере"
+        description: "Ветка или коммит для деплоя. Пустое поле = ветка, выбранная выше."
         required: false
-        default: "main"
 
 concurrency:
   group: deploy-server
@@ -27,7 +26,7 @@ jobs:
           SSH_KEY_PASSPHRASE: ${{ secrets.SSH_KEY_PASSPHRASE }}
           SSH_PORT: ${{ vars.SSH_PORT }}
           DEPLOY_PATH: ${{ vars.DEPLOY_PATH }}
-          DEPLOY_REF: ${{ inputs.ref }}
+          DEPLOY_REF: ${{ inputs.ref || github.ref_name }}
           # --- Значения для .env приложения (генерируется на сервере из этих переменных) ---
           # Секреты (обязательные — без безопасного дефолта):
           SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
@@ -113,6 +112,12 @@ jobs:
             ssh-add "$KEY_FILE" < /dev/null
           rm -f "$ASKPASS_FILE"
 
+          if [[ ! "$DEPLOY_REF" =~ ^[[:alnum:]_][[:alnum:]_./-]*$ ]] ||
+            ! git check-ref-format "refs/heads/${DEPLOY_REF}"; then
+            echo "::error::Некорректная ветка или ревизия для деплоя."
+            exit 1
+          fi
+
           # Доверяем host key сервера
           ssh-keyscan -p "$SSH_PORT" -H "$SSH_HOST" >> ~/.ssh/known_hosts 2>/dev/null
 
@@ -136,12 +141,32 @@ jobs:
 
           echo "==> Fetching latest code"
           git fetch --all --prune
-          git checkout "${DEPLOY_REF}"
-          # Обновляем ветку до origin; для detached-коммита checkout уже поставил нужный ref
-          git pull --ff-only origin "${DEPLOY_REF}" || true
-          
-          # Ревизия и дата сборки зашиваются в образ и OCI-метки (иначе останется дефолт "unknown").
-          export GIT_SHA="$(git rev-parse --short HEAD)"
+          remote_ref="refs/remotes/origin/${DEPLOY_REF}"
+          tag_ref="refs/tags/${DEPLOY_REF}"
+          if git show-ref --verify --quiet "$remote_ref"; then
+            expected_sha="$(git rev-parse --verify "${remote_ref}^{commit}")"
+            git checkout "$DEPLOY_REF"
+            git merge --ff-only "$expected_sha"
+          elif git show-ref --verify --quiet "$tag_ref"; then
+            expected_sha="$(git rev-parse --verify "${tag_ref}^{commit}")"
+            git checkout --detach "$expected_sha"
+          elif [[ "$DEPLOY_REF" =~ ^[0-9a-f]{7,40}$ ]]; then
+            expected_sha="$(git rev-parse --verify "${DEPLOY_REF}^{commit}")"
+            git checkout --detach "$expected_sha"
+          else
+            echo "Ревизия ${DEPLOY_REF} отсутствует в origin."
+            exit 1
+          fi
+          if [[ "$(git rev-parse HEAD)" != "$expected_sha" ]]; then
+            echo "Локальный HEAD отличается от выбранной ревизии ${expected_sha}."
+            exit 1
+          fi
+          if ! git diff --quiet || ! git diff --cached --quiet; then
+            echo "На сервере есть локальные изменения tracked-файлов."
+            exit 1
+          fi
+
+          export GIT_SHA="$expected_sha"
           export BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           echo "==> GIT_SHA=${GIT_SHA} BUILD_DATE=${BUILD_DATE}"
 
