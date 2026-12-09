@@ -20,7 +20,8 @@ LABEL org.opencontainers.image.title="stammbeer-app" \
 
 WORKDIR /app
 
-# Внешних зависимостей нет — приложение использует только стандартную библиотеку Python.
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
 COPY . /app
 
 # Непривилегированный пользователь; каталог var/ (SQLite + медиа) должен быть ему доступен на запись.

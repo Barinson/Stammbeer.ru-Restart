@@ -25,7 +25,7 @@ FOOTER_DEFAULTS = {
 # Root segments owned by existing routes or infrastructure.
 RESERVED_PATHS = {
     "/admin", "/api", "/account", "/static", "/media", "/healthz",
-    "/beer", "/business", "/contacts", "/visit", "/gallery", "/history",
+    "/encyclopedia", "/beer", "/business", "/contacts", "/visit", "/gallery", "/history",
 }
 BUILTIN_LINK_PATHS = {
     "/", "/beer", "/business", "/business/catalog", "/contacts", "/visit",
