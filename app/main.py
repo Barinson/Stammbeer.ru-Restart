@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from contextlib import closing
+from contextlib import closing, nullcontext
 import json
 import mimetypes
 import os
@@ -334,11 +334,12 @@ class StammApp:
                     self.redirect("/admin/login")
                 return user
 
-            def public_content(self) -> dict[str, Any]:
-                # CMS defaults and customer sessions can write while the public page is read.
-                # Concurrent page requests must not share those transactions.
-                with closing(connect(app.settings.sqlite_path)) as conn:
-                    content = get_public_site_content(conn)
+            def public_content(self, *, shared_connection: bool = False) -> dict[str, Any]:
+                # Page reads use their own connection. Legacy Business API handlers keep using
+                # their existing connection for the maintenance check and the API transaction.
+                connection = nullcontext(app.conn) if shared_connection else closing(connect(app.settings.sqlite_path))
+                with connection as conn:
+                    content = get_public_site_content(conn, initialize_defaults=shared_connection)
                     if current_customer(conn, self.headers.get("Cookie")) is not None:
                         content["viewer"] = {"is_customer": True}
                 if item := encyclopedia.menu_item(content["site"].get(encyclopedia.SETTINGS_KEY)):
@@ -359,7 +360,7 @@ class StammApp:
                     return
                 if path == "/sitemap.xml":
                     with closing(connect(app.settings.sqlite_path)) as conn:
-                        xml = sitemap_xml(get_public_site_content(conn), app.settings, encyclopedia.sitemap_paths(conn))
+                        xml = sitemap_xml(get_public_site_content(conn, initialize_defaults=False), app.settings, encyclopedia.sitemap_paths(conn))
                     self.send_bytes(xml.encode("utf-8"), "application/xml; charset=utf-8")
                     return
                 if path in {"/favicon.ico", "/favicon.png", "/favicon.svg"}:
@@ -386,7 +387,7 @@ class StammApp:
                     else:
                         self.send_html(page("404", "<main class='login'><div class='card'>Файл не найден.</div></main>"), HTTPStatus.NOT_FOUND)
                     return
-                public_content = self.public_content()
+                public_content = self.public_content(shared_connection=path == PUBLIC_CATALOG_API_ROUTE)
                 if not path.startswith("/admin") and self.maintenance_is_enabled(public_content):
                     self.send_html(maintenance_page(public_content), HTTPStatus.SERVICE_UNAVAILABLE)
                     return
@@ -613,9 +614,11 @@ class StammApp:
                     destroy_customer_session(app.conn, customer_session_from_cookie(self.headers.get("Cookie")))
                     self.redirect("/account/login", {"Set-Cookie": expired_customer_cookie_header()})
                     return
-                if not path.startswith("/admin") and self.maintenance_is_enabled(self.public_content()):
-                    self.send_html(maintenance_page(get_public_site_content(app.conn)), HTTPStatus.SERVICE_UNAVAILABLE)
-                    return
+                if not path.startswith("/admin"):
+                    content = self.public_content(shared_connection=path == PUBLIC_ORDER_API_ROUTE)
+                    if self.maintenance_is_enabled(content):
+                        self.send_html(maintenance_page(content), HTTPStatus.SERVICE_UNAVAILABLE)
+                        return
                 if path == PUBLIC_ORDER_API_ROUTE:
                     payload = self.read_json()
                     requested_items = payload.get("items") if isinstance(payload.get("items"), list) else []

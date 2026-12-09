@@ -226,8 +226,11 @@ def ensure_public_content_defaults(conn: sqlite3.Connection) -> None:
     conn.commit()
 
 
-def get_public_site_content(conn: sqlite3.Connection, include_hidden: bool = False) -> dict[str, Any]:
-    ensure_public_content_defaults(conn)
+def get_public_site_content(
+    conn: sqlite3.Connection, include_hidden: bool = False, *, initialize_defaults: bool = True,
+) -> dict[str, Any]:
+    if initialize_defaults:
+        ensure_public_content_defaults(conn)
     settings = {row["key"]: row["value"] for row in conn.execute("SELECT key, value FROM site_content_settings").fetchall()}
     visibility_clause = "" if include_hidden else "WHERE is_visible = 1"
     menu = [
