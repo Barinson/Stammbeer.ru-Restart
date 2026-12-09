@@ -170,15 +170,29 @@ jobs:
           export BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           echo "==> GIT_SHA=${GIT_SHA} BUILD_DATE=${BUILD_DATE}"
 
-          echo "==> docker compose up -d --build"
           if docker compose version >/dev/null 2>&1; then
-            docker compose up -d --build
+            compose=(docker compose)
           else
-            docker-compose up -d --build
+            compose=(docker-compose)
           fi
+          echo "==> docker compose up -d --build"
+          "${compose[@]}" up -d --build
 
-          echo "==> Done"
-          docker compose ps || docker-compose ps || true
+          echo "==> Waiting for app and Caddy upstream"
+          app_id="$("${compose[@]}" ps -aq app)"
+          for attempt in {1..20}; do
+            if [[ -n "$app_id" ]] &&
+              [[ "$(docker inspect --format '{{.State.Health.Status}}' "$app_id")" == healthy ]] &&
+              "${compose[@]}" exec -T caddy wget -q -T 3 -O /dev/null http://app:8080/healthz; then
+              "${compose[@]}" ps
+              echo "==> Done"
+              exit 0
+            fi
+            sleep 3
+          done
+          "${compose[@]}" ps
+          echo "Приложение не отвечает на /healthz из контейнера Caddy." >&2
+          exit 1
           REMOTE
 
           rm -f "$KEY_FILE" "$ENV_FILE"

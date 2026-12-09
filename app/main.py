@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from contextlib import closing, nullcontext
+from contextlib import closing
 import json
 import mimetypes
 import os
@@ -255,8 +255,11 @@ class StammApp:
                 )
 
             def favicon_media_path(self) -> Path | None:
-                site = (get_public_site_content(app.conn).get("site") or {})
-                favicon_url = str(site.get("site_favicon_url") or "").strip()
+                with closing(connect(app.settings.sqlite_path)) as conn:
+                    row = conn.execute(
+                        "SELECT value FROM site_content_settings WHERE key = 'site_favicon_url'",
+                    ).fetchone()
+                favicon_url = str(row["value"] or "").strip() if row else ""
                 if not favicon_url.startswith("/media/"):
                     return None
                 media_root = Path("var/media").resolve()
@@ -334,12 +337,9 @@ class StammApp:
                     self.redirect("/admin/login")
                 return user
 
-            def public_content(self, *, shared_connection: bool = False) -> dict[str, Any]:
-                # Page reads use their own connection. Legacy Business API handlers keep using
-                # their existing connection for the maintenance check and the API transaction.
-                connection = nullcontext(app.conn) if shared_connection else closing(connect(app.settings.sqlite_path))
-                with connection as conn:
-                    content = get_public_site_content(conn, initialize_defaults=shared_connection)
+            def public_content(self) -> dict[str, Any]:
+                with closing(connect(app.settings.sqlite_path)) as conn:
+                    content = get_public_site_content(conn, initialize_defaults=False)
                     if current_customer(conn, self.headers.get("Cookie")) is not None:
                         content["viewer"] = {"is_customer": True}
                 if item := encyclopedia.menu_item(content["site"].get(encyclopedia.SETTINGS_KEY)):
@@ -356,7 +356,9 @@ class StammApp:
                     self.send_json({"ok": True, "app": app.settings.app_name})
                     return
                 if path == "/robots.txt":
-                    self.send_bytes(robots_txt(get_public_site_content(app.conn), app.settings).encode("utf-8"), "text/plain; charset=utf-8")
+                    with closing(connect(app.settings.sqlite_path)) as conn:
+                        robots = robots_txt(get_public_site_content(conn, initialize_defaults=False), app.settings)
+                    self.send_bytes(robots.encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 if path == "/sitemap.xml":
                     with closing(connect(app.settings.sqlite_path)) as conn:
@@ -387,7 +389,7 @@ class StammApp:
                     else:
                         self.send_html(page("404", "<main class='login'><div class='card'>Файл не найден.</div></main>"), HTTPStatus.NOT_FOUND)
                     return
-                public_content = self.public_content(shared_connection=path == PUBLIC_CATALOG_API_ROUTE)
+                public_content = self.public_content()
                 if not path.startswith("/admin") and self.maintenance_is_enabled(public_content):
                     self.send_html(maintenance_page(public_content), HTTPStatus.SERVICE_UNAVAILABLE)
                     return
@@ -421,34 +423,18 @@ class StammApp:
                     self.redirect(BUSINESS_STOREFRONT_REDIRECTS[path])
                     return
                 if path in BUSINESS_STOREFRONT_ROUTES:
-                    customer = current_customer(app.conn, self.headers.get("Cookie"))
-                    content = self.public_content()
-                    if customer is None:
-                        self.send_html(business_guest_page(content))
+                    if not public_content.get("viewer"):
+                        self.send_html(business_guest_page(public_content))
                         return
-                    refresh_customer_discount(app.conn, customer)
-                    content["viewer"] = {"is_customer": True}
-                    self.send_html(business_storefront_page(content))
+                    with closing(connect(app.settings.sqlite_path)) as conn:
+                        customer = current_customer(conn, self.headers.get("Cookie"))
+                        if customer is not None:
+                            refresh_customer_discount(conn, customer)
+                    self.send_html(business_storefront_page(public_content))
                     return
                 if path == PUBLIC_CATALOG_API_ROUTE:
-                    query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-                    customer = current_customer(app.conn, self.headers.get("Cookie"))
-                    if customer is None:
-                        self.send_json({"ok": False, "error": "Чтобы стать нашим партнёром, напишите на marketing@stammbeer.ru"}, HTTPStatus.UNAUTHORIZED)
-                        return
-                    customer = refresh_customer_discount(app.conn, customer)
-                    content = get_public_site_content(app.conn)
-                    minimum_order_minor = business_min_order_amount_minor((content.get("business") or {}).get("business_min_order_amount_minor"))
-                    catalog = public_catalog(
-                        app.conn,
-                        query.get("containerType", [None])[0],
-                        customer["discount_percent"],
-                        customer["price_type_href"],
-                        customer["price_type_id"],
-                        customer["price_type_name"],
-                        minimum_order_minor,
-                    )
-                    self.send_json(catalog)
+                    with closing(connect(app.settings.sqlite_path)) as conn:
+                        self.public_catalog_response(conn)
                     return
                 if path == "/account/register":
                     self.send_html(account_register_page(public_content))
@@ -602,6 +588,226 @@ class StammApp:
                     return
                 self.send_json({"eventId": data["eventId"]} if status < 300 else {"ok": False}, HTTPStatus(status))
 
+            def public_catalog_response(self, conn: sqlite3.Connection) -> None:
+                query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                customer = current_customer(conn, self.headers.get("Cookie"))
+                if customer is None:
+                    self.send_json({"ok": False, "error": "Чтобы стать нашим партнёром, напишите на marketing@stammbeer.ru"}, HTTPStatus.UNAUTHORIZED)
+                    return
+                customer = refresh_customer_discount(conn, customer)
+                content = get_public_site_content(conn, initialize_defaults=False)
+                minimum_order_minor = business_min_order_amount_minor((content.get("business") or {}).get("business_min_order_amount_minor"))
+                catalog = public_catalog(
+                    conn,
+                    query.get("containerType", [None])[0],
+                    customer["discount_percent"],
+                    customer["price_type_href"],
+                    customer["price_type_id"],
+                    customer["price_type_name"],
+                    minimum_order_minor,
+                )
+                self.send_json(catalog)
+
+            def public_order_response(self, conn: sqlite3.Connection) -> None:
+                payload = self.read_json()
+                requested_items = payload.get("items") if isinstance(payload.get("items"), list) else []
+                order_comment = str(payload.get("comment") or "").strip()[:1000]
+                customer = current_customer(conn, self.headers.get("Cookie"))
+                if customer is None:
+                    self.send_json({"ok": False, "error": "Для оформления B2B-заказа войдите в личный кабинет."}, HTTPStatus.UNAUTHORIZED)
+                    return
+                if customer is not None:
+                    customer = refresh_customer_discount(conn, customer)
+                content = get_public_site_content(conn, initialize_defaults=False)
+                minimum_order_minor = business_min_order_amount_minor((content.get("business") or {}).get("business_min_order_amount_minor"))
+                catalog = public_catalog(
+                    conn,
+                    None,
+                    customer["discount_percent"],
+                    customer["price_type_href"],
+                    customer["price_type_id"],
+                    customer["price_type_name"],
+                    minimum_order_minor,
+                )
+                catalog_by_id = {str(item["productId"]): item for item in catalog["items"]}
+                order_items: list[dict[str, Any]] = []
+                total_minor = 0
+                for requested in requested_items:
+                    if not isinstance(requested, dict):
+                        continue
+                    item = catalog_by_id.get(str(requested.get("productId")))
+                    if item is None:
+                        continue
+                    try:
+                        quantity = int(requested.get("quantity") or 0)
+                    except (TypeError, ValueError):
+                        quantity = 0
+                    if quantity <= 0:
+                        continue
+                    step = int((item.get("orderRules") or {}).get("step") or 1)
+                    if item.get("containerType") == "can" and quantity % 12 != 0:
+                        self.send_json({"ok": False, "error": "Банки можно заказать только коробками по 12 штук."}, HTTPStatus.BAD_REQUEST)
+                        return
+                    if step > 1 and quantity % step != 0:
+                        self.send_json({"ok": False, "error": f"Количество для «{item['name']}» должно быть кратно {step}."}, HTTPStatus.BAD_REQUEST)
+                        return
+                    try:
+                        max_quantity = max(0, int(float((item.get("orderRules") or {}).get("maxQuantity") or (item.get("availability") or {}).get("quantity") or 0)))
+                    except (TypeError, ValueError):
+                        max_quantity = 0
+                    if max_quantity <= 0 or quantity > max_quantity:
+                        self.send_json(
+                            {
+                                "ok": False,
+                                "error": f"Нельзя заказать больше доступного количества для «{item['name']}».",
+                                "availableQuantity": max_quantity,
+                            },
+                            HTTPStatus.BAD_REQUEST,
+                        )
+                        return
+                    amount_minor = int((item.get("price") or {}).get("amountMinor") or 0)
+                    line_total_minor = amount_minor * quantity
+                    total_minor += line_total_minor
+                    order_items.append({"item": item, "quantity": quantity, "lineTotalMinor": line_total_minor})
+                if not order_items:
+                    self.send_json({"ok": False, "error": "Добавьте товары в корзину."}, HTTPStatus.BAD_REQUEST)
+                    return
+                if total_minor < minimum_order_minor:
+                    self.send_json(
+                        {
+                            "ok": False,
+                            "error": f"Минимальная сумма заказа — {minimum_order_minor / 100:,.0f} ₽.".replace(",", " "),
+                            "minimumOrder": catalog["meta"]["minimumOrder"],
+                            "totalMinor": total_minor,
+                        },
+                        HTTPStatus.BAD_REQUEST,
+                    )
+                    return
+                order_number = "B2B-" + uuid.uuid4().hex[:10].upper()
+                customer_email = str(customer["email"])
+                company_name = str(customer["counterparty_name"])
+                inn = str(customer["inn"])
+                source = {
+                    "customerPriceType": catalog["meta"]["customerPriceType"],
+                    "customerDiscountPercent": catalog["meta"]["customerDiscountPercent"],
+                    "minimumOrder": catalog["meta"]["minimumOrder"],
+                }
+                cursor = conn.execute(
+                    """
+                    INSERT INTO b2b_orders (
+                        number, status, contact_name, company_name, inn, email, phone, city,
+                        comment, total_minor, currency, source_json, customer_account_id, counterparty_href
+                    ) VALUES (?, 'pending_moysklad', ?, ?, ?, ?, ?, ?, ?, ?, 'RUB', ?, ?, ?)
+                    """,
+                    (
+                        order_number,
+                        customer_email,
+                        company_name,
+                        inn,
+                        customer_email,
+                        "—",
+                        "—",
+                        order_comment,
+                        total_minor,
+                        json.dumps(source, ensure_ascii=False),
+                        customer["id"],
+                        customer["counterparty_href"],
+                    ),
+                )
+                order_id = cursor.lastrowid
+                for entry in order_items:
+                    item = entry["item"]
+                    price = item.get("price") or {}
+                    product_snapshot = {
+                        "productId": item["productId"],
+                        "name": item["name"],
+                        "containerType": item["containerType"],
+                        "appliedPriceType": catalog["meta"]["customerPriceType"],
+                        "price": {
+                            "amountMinor": price.get("amountMinor"),
+                            "baseAmountMinor": price.get("baseAmountMinor"),
+                            "pricingSource": price.get("pricingSource"),
+                            "priceTypeName": price.get("priceTypeName"),
+                        },
+                    }
+                    conn.execute(
+                        """
+                        INSERT INTO b2b_order_items (
+                            order_id, product_id, variant_id, quantity, price_minor, line_total_minor,
+                            product_snapshot_json, availability_snapshot_json
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            order_id,
+                            item["productId"],
+                            item.get("variantId"),
+                            entry["quantity"],
+                            price.get("amountMinor"),
+                            entry["lineTotalMinor"],
+                            json.dumps(product_snapshot, ensure_ascii=False),
+                            json.dumps(item.get("availability") or {}, ensure_ascii=False),
+                        ),
+                    )
+                conn.commit()
+                try:
+                    export_result = send_order_to_moysklad(conn, order_number, customer, order_items, order_comment)
+                except Exception as exc:
+                    source["moyskladError"] = str(exc)
+                    conn.execute(
+                        """
+                        UPDATE b2b_orders
+                        SET status = 'moysklad_error', external_status = 'error', error_message = ?,
+                            source_json = ?, updated_at = CURRENT_TIMESTAMP
+                        WHERE id = ?
+                        """,
+                        (str(exc), json.dumps(source, ensure_ascii=False), order_id),
+                    )
+                    conn.commit()
+                    self.send_json({"ok": False, "error": str(exc), "orderNumber": order_number}, HTTPStatus.BAD_GATEWAY)
+                    return
+                source["moysklad"] = {
+                    "store": export_result["store"],
+                    "organization": export_result["organization"],
+                    "payload": export_result["payload"],
+                    "response": export_result["response"],
+                }
+                conn.execute(
+                    """
+                    UPDATE b2b_orders
+                    SET status = 'sent_to_moysklad', external_status = 'created',
+                        external_order_id = ?, external_order_href = ?, source_json = ?,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE id = ?
+                    """,
+                    (
+                        export_result["externalOrderId"],
+                        export_result["externalOrderHref"],
+                        json.dumps(source, ensure_ascii=False),
+                        order_id,
+                    ),
+                )
+                conn.commit()
+                send_order_created(
+                    conn,
+                    app.settings,
+                    customer,
+                    order_number,
+                    utc_now_iso(),
+                    order_items,
+                    total_minor,
+                    order_comment,
+                    export_result.get("externalOrderName"),
+                )
+                self.send_json(
+                    {
+                        "ok": True,
+                        "orderNumber": order_number,
+                        "totalMinor": total_minor,
+                        "externalOrderId": export_result["externalOrderId"],
+                        "externalOrderHref": export_result["externalOrderHref"],
+                    }
+                )
+
             def do_POST(self) -> None:  # noqa: N802
                 path = urllib.parse.urlparse(self.path).path
                 if path == encyclopedia.ADMIN or path.startswith(encyclopedia.ADMIN + "/"):
@@ -615,209 +821,13 @@ class StammApp:
                     self.redirect("/account/login", {"Set-Cookie": expired_customer_cookie_header()})
                     return
                 if not path.startswith("/admin"):
-                    content = self.public_content(shared_connection=path == PUBLIC_ORDER_API_ROUTE)
+                    content = self.public_content()
                     if self.maintenance_is_enabled(content):
                         self.send_html(maintenance_page(content), HTTPStatus.SERVICE_UNAVAILABLE)
                         return
                 if path == PUBLIC_ORDER_API_ROUTE:
-                    payload = self.read_json()
-                    requested_items = payload.get("items") if isinstance(payload.get("items"), list) else []
-                    order_comment = str(payload.get("comment") or "").strip()[:1000]
-                    customer = current_customer(app.conn, self.headers.get("Cookie"))
-                    if customer is None:
-                        self.send_json({"ok": False, "error": "Для оформления B2B-заказа войдите в личный кабинет."}, HTTPStatus.UNAUTHORIZED)
-                        return
-                    if customer is not None:
-                        customer = refresh_customer_discount(app.conn, customer)
-                    content = get_public_site_content(app.conn)
-                    minimum_order_minor = business_min_order_amount_minor((content.get("business") or {}).get("business_min_order_amount_minor"))
-                    catalog = public_catalog(
-                        app.conn,
-                        None,
-                        customer["discount_percent"],
-                        customer["price_type_href"],
-                        customer["price_type_id"],
-                        customer["price_type_name"],
-                        minimum_order_minor,
-                    )
-                    catalog_by_id = {str(item["productId"]): item for item in catalog["items"]}
-                    order_items: list[dict[str, Any]] = []
-                    total_minor = 0
-                    for requested in requested_items:
-                        if not isinstance(requested, dict):
-                            continue
-                        item = catalog_by_id.get(str(requested.get("productId")))
-                        if item is None:
-                            continue
-                        try:
-                            quantity = int(requested.get("quantity") or 0)
-                        except (TypeError, ValueError):
-                            quantity = 0
-                        if quantity <= 0:
-                            continue
-                        step = int((item.get("orderRules") or {}).get("step") or 1)
-                        if item.get("containerType") == "can" and quantity % 12 != 0:
-                            self.send_json({"ok": False, "error": "Банки можно заказать только коробками по 12 штук."}, HTTPStatus.BAD_REQUEST)
-                            return
-                        if step > 1 and quantity % step != 0:
-                            self.send_json({"ok": False, "error": f"Количество для «{item['name']}» должно быть кратно {step}."}, HTTPStatus.BAD_REQUEST)
-                            return
-                        try:
-                            max_quantity = max(0, int(float((item.get("orderRules") or {}).get("maxQuantity") or (item.get("availability") or {}).get("quantity") or 0)))
-                        except (TypeError, ValueError):
-                            max_quantity = 0
-                        if max_quantity <= 0 or quantity > max_quantity:
-                            self.send_json(
-                                {
-                                    "ok": False,
-                                    "error": f"Нельзя заказать больше доступного количества для «{item['name']}».",
-                                    "availableQuantity": max_quantity,
-                                },
-                                HTTPStatus.BAD_REQUEST,
-                            )
-                            return
-                        amount_minor = int((item.get("price") or {}).get("amountMinor") or 0)
-                        line_total_minor = amount_minor * quantity
-                        total_minor += line_total_minor
-                        order_items.append({"item": item, "quantity": quantity, "lineTotalMinor": line_total_minor})
-                    if not order_items:
-                        self.send_json({"ok": False, "error": "Добавьте товары в корзину."}, HTTPStatus.BAD_REQUEST)
-                        return
-                    if total_minor < minimum_order_minor:
-                        self.send_json(
-                            {
-                                "ok": False,
-                                "error": f"Минимальная сумма заказа — {minimum_order_minor / 100:,.0f} ₽.".replace(",", " "),
-                                "minimumOrder": catalog["meta"]["minimumOrder"],
-                                "totalMinor": total_minor,
-                            },
-                            HTTPStatus.BAD_REQUEST,
-                        )
-                        return
-                    order_number = "B2B-" + uuid.uuid4().hex[:10].upper()
-                    customer_email = str(customer["email"])
-                    company_name = str(customer["counterparty_name"])
-                    inn = str(customer["inn"])
-                    source = {
-                        "customerPriceType": catalog["meta"]["customerPriceType"],
-                        "customerDiscountPercent": catalog["meta"]["customerDiscountPercent"],
-                        "minimumOrder": catalog["meta"]["minimumOrder"],
-                    }
-                    cursor = app.conn.execute(
-                        """
-                        INSERT INTO b2b_orders (
-                            number, status, contact_name, company_name, inn, email, phone, city,
-                            comment, total_minor, currency, source_json, customer_account_id, counterparty_href
-                        ) VALUES (?, 'pending_moysklad', ?, ?, ?, ?, ?, ?, ?, ?, 'RUB', ?, ?, ?)
-                        """,
-                        (
-                            order_number,
-                            customer_email,
-                            company_name,
-                            inn,
-                            customer_email,
-                            "—",
-                            "—",
-                            order_comment,
-                            total_minor,
-                            json.dumps(source, ensure_ascii=False),
-                            customer["id"],
-                            customer["counterparty_href"],
-                        ),
-                    )
-                    order_id = cursor.lastrowid
-                    for entry in order_items:
-                        item = entry["item"]
-                        price = item.get("price") or {}
-                        product_snapshot = {
-                            "productId": item["productId"],
-                            "name": item["name"],
-                            "containerType": item["containerType"],
-                            "appliedPriceType": catalog["meta"]["customerPriceType"],
-                            "price": {
-                                "amountMinor": price.get("amountMinor"),
-                                "baseAmountMinor": price.get("baseAmountMinor"),
-                                "pricingSource": price.get("pricingSource"),
-                                "priceTypeName": price.get("priceTypeName"),
-                            },
-                        }
-                        app.conn.execute(
-                            """
-                            INSERT INTO b2b_order_items (
-                                order_id, product_id, variant_id, quantity, price_minor, line_total_minor,
-                                product_snapshot_json, availability_snapshot_json
-                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                            """,
-                            (
-                                order_id,
-                                item["productId"],
-                                item.get("variantId"),
-                                entry["quantity"],
-                                price.get("amountMinor"),
-                                entry["lineTotalMinor"],
-                                json.dumps(product_snapshot, ensure_ascii=False),
-                                json.dumps(item.get("availability") or {}, ensure_ascii=False),
-                            ),
-                        )
-                    app.conn.commit()
-                    try:
-                        export_result = send_order_to_moysklad(app.conn, order_number, customer, order_items, order_comment)
-                    except Exception as exc:
-                        source["moyskladError"] = str(exc)
-                        app.conn.execute(
-                            """
-                            UPDATE b2b_orders
-                            SET status = 'moysklad_error', external_status = 'error', error_message = ?,
-                                source_json = ?, updated_at = CURRENT_TIMESTAMP
-                            WHERE id = ?
-                            """,
-                            (str(exc), json.dumps(source, ensure_ascii=False), order_id),
-                        )
-                        app.conn.commit()
-                        self.send_json({"ok": False, "error": str(exc), "orderNumber": order_number}, HTTPStatus.BAD_GATEWAY)
-                        return
-                    source["moysklad"] = {
-                        "store": export_result["store"],
-                        "organization": export_result["organization"],
-                        "payload": export_result["payload"],
-                        "response": export_result["response"],
-                    }
-                    app.conn.execute(
-                        """
-                        UPDATE b2b_orders
-                        SET status = 'sent_to_moysklad', external_status = 'created',
-                            external_order_id = ?, external_order_href = ?, source_json = ?,
-                            updated_at = CURRENT_TIMESTAMP
-                        WHERE id = ?
-                        """,
-                        (
-                            export_result["externalOrderId"],
-                            export_result["externalOrderHref"],
-                            json.dumps(source, ensure_ascii=False),
-                            order_id,
-                        ),
-                    )
-                    app.conn.commit()
-                    send_order_created(
-                        app.conn,
-                        app.settings,
-                        customer,
-                        order_number,
-                        utc_now_iso(),
-                        order_items,
-                        total_minor,
-                        order_comment,
-                        export_result.get("externalOrderName"),
-                    )
-                    self.send_json(
-                        {
-                            "ok": True,
-                            "orderNumber": order_number,
-                            "totalMinor": total_minor,
-                            "externalOrderId": export_result["externalOrderId"],
-                            "externalOrderHref": export_result["externalOrderHref"],
-                        }
-                    )
+                    with closing(connect(app.settings.sqlite_path)) as conn:
+                        self.public_order_response(conn)
                     return
                 if path == "/account/register":
                     form = self.read_form()

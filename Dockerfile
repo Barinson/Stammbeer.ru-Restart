@@ -22,7 +22,7 @@ WORKDIR /app
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY . /app
+COPY --chmod=u=rwX,go=rX . /app
 
 # Непривилегированный пользователь; каталог var/ (SQLite + медиа) должен быть ему доступен на запись.
 RUN useradd --create-home --uid 10001 appuser \
