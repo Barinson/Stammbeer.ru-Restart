@@ -65,7 +65,17 @@ CSS = """
   .ency-inner .ency-group-title { font-size: 15px; letter-spacing: .07em; }
 }
 .ency-grid { display:grid; grid-template-columns: repeat(auto-fill,minmax(min(220px,100%),1fr)); gap: clamp(16px,3vw,34px); }
-.ency-card { display: block; max-width: 320px; text-decoration: none; }
+.ency-catalog-grid {
+  --catalog-gap: clamp(16px, 3vw, 34px);
+  --card-min: 190px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--card-min)), 1fr));
+  gap: var(--catalog-gap);
+}
+.ency-card { display: block; min-width: 0; overflow-wrap: anywhere; text-decoration: none; }
+@media (max-width: 600px) {
+  .ency-catalog-grid { --card-min: max(128px, calc((100% - var(--catalog-gap)) / 2)); }
+}
 .ency-card img { width: 100%; aspect-ratio: 1; object-fit: contain; display:block; margin-bottom: 8px; }
 .ency-card strong, .ency-card span { display:block; }
 .ency-card strong { font-size: 1.2rem; }
@@ -215,7 +225,7 @@ def catalog(content: dict, options: dict, categories: list[dict], beers: list[di
         cards = groups.get(row["slug"])
         if cards:
             heading = "" if selected_category else f'<h2 class="ency-group-title">{escape(row["name"])}</h2>'
-            results.append(f'<section class="ency-group">{heading}<div class="ency-grid">{"".join(cards)}</div></section>')
+            results.append(f'<section class="ency-group">{heading}<div class="ency-catalog-grid">{"".join(cards)}</div></section>')
 
     tabs = tab("", "Все") + "".join(tab(row["slug"], row["name"]) for row in categories)
     intro = info.get("description", "") if category else options["intro"]
