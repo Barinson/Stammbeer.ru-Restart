@@ -231,6 +231,7 @@ class BeerEncyclopediaTest(unittest.TestCase):
         self.assert_qr_downloads(new_path)
 
     def test_security_and_invalid_qr_origins(self):
+        self.html(service.ADMIN + "/settings/new", 404, admin=True)
         self.assertEqual(self.request(service.ADMIN + "/settings", {"csrf": "invalid"}, admin=True)[0], 403)
         self.assertEqual(self.request(service.ADMIN + "/styles/new", {"csrf": self.csrf})[0], 303)
         category = self.style("Тест")

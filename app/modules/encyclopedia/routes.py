@@ -69,7 +69,7 @@ def public_get(handler, conn, path: str, content: dict) -> None:
 def render_admin(conn, match, email: str, content: dict, query: dict, token: str,
                  *, writable: bool, form: dict | None = None, error: str = "") -> str | None:
     kind, identifier, action = match.groups()
-    if action:
+    if action or (kind == "settings" and identifier is not None):
         return None
     item_id = int(identifier) if identifier and identifier.isdigit() else None
     persisted = service.by_id(conn, kind, item_id) if item_id is not None and kind != "settings" else None
