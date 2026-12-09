@@ -54,6 +54,8 @@ from app.modules.account.service import (
 from app.modules.content.consent_journal import CONSENT_EVENT_PATH, positive_days, prune_events, record_event
 from app.modules.content.footer import public_pages, save_footer, save_footer_link, save_public_page
 from app.modules.content.service import ensure_public_content_defaults, get_public_site_content, save_public_content
+from app.modules.encyclopedia import service as encyclopedia
+from app.modules.encyclopedia.routes import admin_dispatch as encyclopedia_admin, public_get as encyclopedia_public
 from app.modules.email.service import (
     email_logs,
     email_service_status,
@@ -133,10 +135,11 @@ def robots_txt(content: dict[str, Any], settings: Settings) -> str:
         "",
     ])
 
-def sitemap_xml(content: dict[str, Any], settings: Settings) -> str:
+def sitemap_xml(content: dict[str, Any], settings: Settings, extra_paths: list[str] | None = None) -> str:
     base_url = _site_base_url(content, settings)
     paths = [
         *INDEXABLE_PUBLIC_ROUTES,
+        *(extra_paths or []),
         *(entry["path"] for entry in content.get("pages", []) if entry["is_published"] and entry["allow_indexing"]),
     ]
     urls = "".join(
@@ -335,6 +338,11 @@ class StammApp:
                 content = get_public_site_content(app.conn)
                 if current_customer(app.conn, self.headers.get("Cookie")) is not None:
                     content["viewer"] = {"is_customer": True}
+                options = encyclopedia.site_settings(app.conn)
+                if options["enabled"] and options["in_menu"]:
+                    content["menu"] = [*content["menu"], {
+                        "key": "encyclopedia", "href": encyclopedia.ROOT, "label": options["menu_label"],
+                    }]
                 return content
 
             def maintenance_is_enabled(self, content: dict[str, Any]) -> bool:
@@ -350,7 +358,7 @@ class StammApp:
                     self.send_bytes(robots_txt(get_public_site_content(app.conn), app.settings).encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 if path == "/sitemap.xml":
-                    self.send_bytes(sitemap_xml(get_public_site_content(app.conn), app.settings).encode("utf-8"), "application/xml; charset=utf-8")
+                    self.send_bytes(sitemap_xml(get_public_site_content(app.conn), app.settings, encyclopedia.sitemap_paths(app.conn)).encode("utf-8"), "application/xml; charset=utf-8")
                     return
                 if path in {"/favicon.ico", "/favicon.png", "/favicon.svg"}:
                     favicon_path = self.favicon_media_path()
@@ -379,6 +387,13 @@ class StammApp:
                 public_content = self.public_content()
                 if not path.startswith("/admin") and self.maintenance_is_enabled(public_content):
                     self.send_html(maintenance_page(public_content), HTTPStatus.SERVICE_UNAVAILABLE)
+                    return
+                if path == encyclopedia.ROOT or path.startswith(encyclopedia.ROOT + "/"):
+                    with closing(connect(app.settings.sqlite_path)) as conn:
+                        encyclopedia_public(self, conn, path, public_content)
+                    return
+                if path == encyclopedia.ADMIN or path.startswith(encyclopedia.ADMIN + "/"):
+                    encyclopedia_admin(self, app.settings, path, public_content)
                     return
                 if path == "/":
                     self.send_html(home_page(public_content))
@@ -586,6 +601,9 @@ class StammApp:
 
             def do_POST(self) -> None:  # noqa: N802
                 path = urllib.parse.urlparse(self.path).path
+                if path == encyclopedia.ADMIN or path.startswith(encyclopedia.ADMIN + "/"):
+                    encyclopedia_admin(self, app.settings, path, self.public_content(), post=True)
+                    return
                 if path == CONSENT_EVENT_PATH:
                     self.record_cookie_consent()
                     return
