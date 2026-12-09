@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from html import escape
+from urllib.parse import urlencode
 
 from app.modules.encyclopedia import service
 from app.modules.encyclopedia.qr import permanent_url, public_origin
@@ -24,16 +25,45 @@ CSS = """
 .ency-back { display: inline-block; margin-bottom: 20px; }
 .ency-text { white-space: pre-wrap; max-width: 72ch; }
 .ency-hero-image { width: 100%; max-height: 340px; object-fit: contain; object-position: left center; margin: 16px 0; }
-.ency-categories, .ency-filters, .ency-links { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
-.ency-categories { margin: 22px 0; }
-.ency-categories a { padding: 6px 12px; border: 1px solid rgba(246,241,227,.32); border-radius: 20px; }
-.ency-filters { margin: 26px 0; }
-.ency-filters label { display: grid; gap: 5px; max-width: 100%; }
-.ency-inner input, .ency-inner select, .ency-inner button {
-  max-width: 100%; min-height: 42px; border-radius: 8px; border: 1px solid transparent;
-  background: var(--foam,#F6F1E3); color: #172625; font: inherit; padding: 6px 12px;
+.ency-links { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+.ency-categories { display: flex; flex-wrap: wrap; gap: 10px; margin: 16px 0 12px; }
+.ency-inner .ency-filter {
+  max-width: 100%; border: 1px solid rgba(199,177,102,.34); background: rgba(11,63,64,.55);
+  color: var(--foam); padding: 9px 15px; border-radius: 999px; font: inherit;
+  font-weight: 600; cursor: pointer; text-decoration: none; overflow-wrap: anywhere;
 }
-.ency-inner button { background: var(--golden-malt); cursor: pointer; }
+.ency-inner .ency-filter:hover { border-color: var(--golden-malt); }
+.ency-inner .ency-filter[aria-current="page"], .ency-inner button.ency-filter {
+  background: var(--golden-malt); color: var(--ink); border-color: var(--golden-malt);
+}
+.ency-filter:focus-visible, .ency-search input:focus-visible {
+  outline: 2px solid var(--foam); outline-offset: 3px;
+}
+.ency-search { display: flex; align-items: center; gap: 10px; width: min(100%, 440px); margin: 0 0 18px; }
+.ency-search label { flex: 1; min-width: 0; position: relative; }
+.ency-search svg { position: absolute; inset: 50% auto auto 13px; transform: translateY(-50%); pointer-events: none; }
+.ency-search input {
+  width: 100%; min-height: 42px; padding: 8px 12px 8px 36px; border: 1px solid rgba(199,177,102,.34);
+  border-radius: 999px; background: rgba(11,63,64,.55); color: var(--foam); font: inherit;
+  color-scheme: dark;
+}
+.ency-search input::placeholder { color: rgba(246,241,227,.8); }
+.ency-inner .ency-group-title {
+  margin: 4px 0 10px; font-size: var(--stamm-section-title-font-size,18px);
+  text-transform: uppercase; letter-spacing: .08em;
+}
+.ency-group + .ency-group { margin-top: clamp(20px,4vw,36px); }
+.ency-inner .ency-copy {
+  max-width: 100%; min-height: 42px; border-radius: 8px; border: 1px solid transparent;
+  background: var(--golden-malt); color: #172625; font: inherit; padding: 6px 12px; cursor: pointer;
+}
+@media (max-width: 720px) {
+  .ency-categories, .ency-search { gap: 8px; }
+  .ency-search { width: 100%; }
+  .ency-search.is-live button { display: none; }
+  .ency-inner .ency-filter { padding: 8px 12px; font-size: 13px; }
+  .ency-inner .ency-group-title { font-size: 15px; letter-spacing: .07em; }
+}
 .ency-grid { display:grid; grid-template-columns: repeat(auto-fill,minmax(min(220px,100%),1fr)); gap: clamp(16px,3vw,34px); }
 .ency-card { display: block; max-width: 320px; text-decoration: none; }
 .ency-card img { width: 100%; aspect-ratio: 1; object-fit: contain; display:block; margin-bottom: 8px; }
@@ -107,6 +137,48 @@ def select(name: str, label: str, options: dict, selected: str) -> str:
     return f'<label>{escape(label)}<select name="{name}">{choices}</select></label>'
 
 
+CATALOG_SEARCH = """
+<script>
+  (() => {
+    const form = document.querySelector(".ency-search");
+    const field = form.elements.q;
+    const results = document.querySelector("#ency-results");
+    const tabs = document.querySelectorAll(".ency-categories a");
+    let timer;
+    let pending;
+    form.classList.add("is-live");
+    field.addEventListener("input", () => {
+      clearTimeout(timer);
+      pending?.abort();
+      const query = field.value.trim();
+      function searchUrl(target) {
+        const url = new URL(target);
+        if (query) url.searchParams.set("q", query);
+        else url.searchParams.delete("q");
+        return url;
+      }
+      tabs.forEach(tab => { tab.href = searchUrl(tab.href); });
+      timer = setTimeout(async () => {
+        pending = new AbortController();
+        const {signal} = pending;
+        try {
+          const response = await fetch(searchUrl(form.action), {signal});
+          if (signal.aborted) return;
+          if (!response.ok) throw new Error("Search request failed");
+          const page = new DOMParser().parseFromString(await response.text(), "text/html");
+          const updated = page.querySelector("#ency-results");
+          if (!updated) throw new Error("Search results unavailable");
+          if (!signal.aborted) results.replaceChildren(...updated.childNodes);
+        } catch {
+          if (!signal.aborted) form.classList.remove("is-live");
+        }
+      }, 250);
+    });
+  })();
+</script>
+"""
+
+
 def catalog(content: dict, options: dict, categories: list[dict], beers: list[dict],
             query: dict, category: dict | None = None) -> str:
     path = service.style_path(category["slug"]) if category else service.ROOT
@@ -114,12 +186,15 @@ def catalog(content: dict, options: dict, categories: list[dict], beers: list[di
     title = category["name"] if category else options["heading"]
     name = query.get("q", "").strip()
     selected_category = category["slug"] if category else query.get("category", "")
-    exact_styles = sorted({
-        item["exact_style"] for item in beers if item["exact_style"]
-        and (not selected_category or item["category_slug"] == selected_category)
-    }, key=str.casefold)
-    exact_style = query.get("style", "")
-    status = query.get("status", "all") if options["show_archive"] else "current"
+    if not any(row["slug"] == selected_category for row in categories):
+        selected_category = ""
+    search_path = service.style_path(selected_category) if selected_category else service.ROOT
+    query_suffix = "?" + urlencode({"q": name}) if name else ""
+
+    def tab(slug: str, label: str) -> str:
+        target = service.style_path(slug) if slug else service.ROOT
+        current = ' aria-current="page"' if slug == selected_category else ""
+        return f'<a class="ency-filter" href="{escape(target + query_suffix)}"{current}>{escape(label)}</a>'
 
     def card(item: dict) -> str:
         caption = item["exact_style"] or item["category"]
@@ -128,41 +203,38 @@ def catalog(content: dict, options: dict, categories: list[dict], beers: list[di
           <strong>{escape(item['name'])}</strong><span>{escape(caption)}</span>
         </a>"""
 
-    matching = [
-        item for item in beers
-        if name.casefold() in item["name"].casefold()
-        and (not selected_category or item["category_slug"] == selected_category)
-        and (not exact_style or item["exact_style"] == exact_style)
-        and (status != "current" or not item["archived"])
-        and (status != "archive" or item["archived"])
-    ]
-    matching.sort(key=service.SORTS[options["beer_order"]])
-    filters = ""
-    if not category and categories:
-        filters += select("category", "Категория", {"": "Все категории"} | {
-            row["slug"]: row["name"] for row in categories
-        }, selected_category)
-    if exact_styles or exact_style:
-        filters += select("style", "Точный стиль", {"": "Все стили"} | {
-            key: key for key in exact_styles
-        }, exact_style)
-    if options["show_archive"]:
-        filters += select("status", "Сорта", {"all": "Все", "current": "Актуальные", "archive": "Архивные"}, status)
-    navigation = (f'<a class="ency-back" href="{service.ROOT}">← {escape(options["name"])}</a>' if category else
-                  '<div class="ency-categories">' + "".join(
-                      f'<a href="{service.style_path(row["slug"])}">{escape(row["name"])}</a>' for row in categories
-                  ) + '</div>' if categories else "")
-    grid = "".join(card(item) for item in matching)
+    groups: dict[str, list[str]] = {}
+    search = name.casefold()
+    for item in sorted(beers, key=service.SORTS[options["beer_order"]]):
+        slug = item["category_slug"]
+        if (not selected_category or slug == selected_category) and search in item["name"].casefold():
+            groups.setdefault(slug, []).append(card(item))
+
+    results = []
+    for row in categories:
+        cards = groups.get(row["slug"])
+        if cards:
+            heading = "" if selected_category else f'<h2 class="ency-group-title">{escape(row["name"])}</h2>'
+            results.append(f'<section class="ency-group">{heading}<div class="ency-grid">{"".join(cards)}</div></section>')
+
+    tabs = tab("", "Все") + "".join(tab(row["slug"], row["name"]) for row in categories)
     intro = info.get("description", "") if category else options["intro"]
-    body = f"""{navigation if category else ""}
-      <h1>{escape(title)}</h1>{paragraph(intro)}
+    body = f"""<h1>{escape(title)}</h1>{paragraph(intro)}
       {image_tag(info.get("image", ""), css="ency-hero-image")}
-      {navigation if not category else ""}
-      <form class="ency-filters" action="{path}">
-        <label>Название сорта<input type="search" name="q" value="{escape(name)}" maxlength="120"></label>
-        {filters}<button>Найти</button>
+      <nav class="ency-categories" aria-label="Категории пива">{tabs}</nav>
+      <form class="ency-search" action="{search_path}" role="search">
+        <label>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+               stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/>
+          </svg>
+          <input type="search" name="q" value="{escape(name)}" maxlength="120"
+                 aria-label="Поиск по названию пива" placeholder="Поиск по названию пива">
+        </label>
+        <button class="ency-filter" type="submit">Найти</button>
       </form>
-      {f'<div class="ency-grid">{grid}</div>' if grid else '<p>Сорта не найдены.</p>'}
+      <div id="ency-results" aria-live="polite">{"".join(results) or "<p>Сорта не найдены.</p>"}</div>
+      {CATALOG_SEARCH}
     """
     return shell(content, path, info.get("seo_title") or title, body,
                  description=info.get("seo_description") or intro, image=info.get("image", ""),
