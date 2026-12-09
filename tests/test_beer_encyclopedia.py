@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from concurrent.futures import ThreadPoolExecutor
 import tempfile
 import threading
 import unittest
@@ -238,6 +239,23 @@ class BeerEncyclopediaTest(unittest.TestCase):
         self.assertEqual(duplicate["image"], form["image"])
         self.assertNotEqual(duplicate["slug"], form["slug"])
         self.assert_qr_downloads(new_path)
+
+    def test_public_navigation_does_not_commit_concurrent_cms_write(self):
+        svg = b'<svg xmlns="http://www.w3.org/2000/svg"></svg>'
+        (self.media / "favicon.svg").write_bytes(svg)
+        save_public_content(self.app.conn, {"site_favicon_url": "/media/favicon.svg"})
+        routes = {
+            "/business": 200, "/contacts": 200, "/beer": 200, "/favicon.svg": 200,
+            "/robots.txt": 200, "/api/public/business/catalog": 401,
+        }
+        self.app.conn.execute("BEGIN IMMEDIATE")
+        try:
+            with ThreadPoolExecutor(max_workers=6) as pool:
+                status = list(pool.map(lambda path: self.request(path)[0], routes))
+            self.assertEqual(status, list(routes.values()))
+            self.assertTrue(self.app.conn.in_transaction)
+        finally:
+            self.app.conn.rollback()
 
     def test_security_and_invalid_qr_origins(self):
         self.html(service.ADMIN + "/settings/new", 404, admin=True)
