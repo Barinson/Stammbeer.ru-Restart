@@ -88,13 +88,28 @@ def sort_order(value: str) -> int:
     return int(value)
 
 
+def stored_settings(raw: str | None) -> dict:
+    try:
+        values = json.loads(raw) if raw else {}
+    except (ValueError, TypeError):
+        return {}
+    return values if isinstance(values, dict) else {}
+
+
+def menu_item(raw: str | None) -> dict | None:
+    options = stored_settings(raw)
+    if options.get("enabled") and options.get("in_menu"):
+        return {"key": "encyclopedia", "href": ROOT, "label": options.get("menu_label") or DEFAULT_NAME}
+    return None
+
+
 def site_settings(conn: sqlite3.Connection) -> dict:
     row = conn.execute("SELECT value FROM site_content_settings WHERE key = ?", (SETTINGS_KEY,)).fetchone()
     return {
         **dict.fromkeys(SETTINGS_FIELDS, ""), **dict.fromkeys(SETTINGS_FLAGS, False),
         "name": DEFAULT_NAME, "menu_label": DEFAULT_NAME, "heading": DEFAULT_NAME,
         "show_archive": True, "category_order": "manual", "beer_order": "manual", "image": "",
-        **(json.loads(row[0]) if row else {}),
+        **stored_settings(row[0] if row else None),
     }
 
 

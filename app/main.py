@@ -335,14 +335,14 @@ class StammApp:
                 return user
 
             def public_content(self) -> dict[str, Any]:
-                content = get_public_site_content(app.conn)
-                if current_customer(app.conn, self.headers.get("Cookie")) is not None:
-                    content["viewer"] = {"is_customer": True}
-                options = encyclopedia.site_settings(app.conn)
-                if options["enabled"] and options["in_menu"]:
-                    content["menu"] = [*content["menu"], {
-                        "key": "encyclopedia", "href": encyclopedia.ROOT, "label": options["menu_label"],
-                    }]
+                # CMS defaults and customer sessions can write while the public page is read.
+                # Concurrent page requests must not share those transactions.
+                with closing(connect(app.settings.sqlite_path)) as conn:
+                    content = get_public_site_content(conn)
+                    if current_customer(conn, self.headers.get("Cookie")) is not None:
+                        content["viewer"] = {"is_customer": True}
+                if item := encyclopedia.menu_item(content["site"].get(encyclopedia.SETTINGS_KEY)):
+                    content["menu"].append(item)
                 return content
 
             def maintenance_is_enabled(self, content: dict[str, Any]) -> bool:
@@ -358,7 +358,9 @@ class StammApp:
                     self.send_bytes(robots_txt(get_public_site_content(app.conn), app.settings).encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 if path == "/sitemap.xml":
-                    self.send_bytes(sitemap_xml(get_public_site_content(app.conn), app.settings, encyclopedia.sitemap_paths(app.conn)).encode("utf-8"), "application/xml; charset=utf-8")
+                    with closing(connect(app.settings.sqlite_path)) as conn:
+                        xml = sitemap_xml(get_public_site_content(conn), app.settings, encyclopedia.sitemap_paths(conn))
+                    self.send_bytes(xml.encode("utf-8"), "application/xml; charset=utf-8")
                     return
                 if path in {"/favicon.ico", "/favicon.png", "/favicon.svg"}:
                     favicon_path = self.favicon_media_path()
